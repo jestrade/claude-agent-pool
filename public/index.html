@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pool de agentes</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Pool de agentes</h1>
+    <div class="meters" id="meters"></div>
+    <span class="conn" id="conn" title="Conexión con el servidor"></span>
+  </header>
+
+  <main class="layout">
+    <section class="chat" aria-label="Chat con el Director">
+      <div class="chat-head">
+        <div class="director-head" id="director-head"><h2>Director</h2></div>
+        <span class="typing" id="typing" hidden>escribiendo…</span>
+        <button type="button" class="ghost small" id="speak-toggle" aria-pressed="false">Voz: no</button>
+      </div>
+      <div class="messages" id="messages" aria-live="polite"></div>
+      <form class="composer" id="composer">
+        <div class="project-row">
+          <label for="project">Proyecto</label>
+          <select id="project"></select>
+          <button type="button" class="ghost" id="add-project">Añadir…</button>
+        </div>
+        <textarea id="input" rows="3" placeholder="Describe una tarea o pregunta en qué anda el equipo…" required></textarea>
+        <div class="composer-foot">
+          <span class="hint" id="hint">Enter envía · Mayús+Enter salto de línea · Alt+M micrófono</span>
+          <div class="send-row">
+            <button type="button" class="ghost mic" id="mic" aria-pressed="false">Hablar</button>
+            <button type="submit">Enviar</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <section class="board">
+      <h2>Agentes</h2>
+      <div class="agents" id="agents"></div>
+      <h2>Tareas</h2>
+      <div class="tasks" id="tasks"></div>
+    </section>
+  </main>
+
+  <dialog id="detail">
+    <div id="detail-body"></div>
+  </dialog>
+
+  <dialog id="profile">
+    <div id="profile-body"></div>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
