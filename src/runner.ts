@@ -10,11 +10,11 @@ export interface RunClaudeOptions {
   model: ModelTier;
   effort: Effort;
   onActivity?: (text: string) => void;
-  /** Uso del límite del plan que informa Claude Code (fracción 0–1 por ventana). */
+  /** Plan usage reported by Claude Code (fraction 0–1 per window). */
   onRateLimit?: (limits: PlanLimits) => void;
-  /** Si se activa, el proceso del agente se detiene. */
+  /** When it fires, the agent's process is stopped. */
   signal?: AbortSignal;
-  /** Ejecutable de Claude Code; por defecto `claude` del PATH. */
+  /** Claude Code executable; `claude` from PATH by default. */
   bin?: string;
 }
 
@@ -36,14 +36,14 @@ function describeToolUse(name: string, input: Record<string, unknown>): string {
 
 function systemPrompt(role: Role): string {
   if (!role.availableSkills?.length) return role.systemPrompt;
-  return `${role.systemPrompt}\n\nTienes estas skills; úsalas cuando apliquen a tu trabajo: ` +
-    `${role.availableSkills.join(', ')}. No hay nadie a quien preguntar durante tu trabajo: ` +
-    'si una skill pide consultar al usuario, decide tú con lo que tienes y anota el supuesto en tu respuesta.';
+  return `${role.systemPrompt}\n\nYou have these skills; use them when they apply to your work: ` +
+    `${role.availableSkills.join(', ')}. There is nobody to ask while you work: ` +
+    'if a skill tells you to ask the user, decide with what you have and state the assumption in your answer.';
 }
 
 /**
- * Lanza un agente como proceso de Claude Code en modo no interactivo (usa la
- * sesión iniciada de Claude Code, sin clave de API) y lee su flujo de eventos.
+ * Starts an agent as a non-interactive Claude Code process (it uses the signed-in
+ * Claude Code session, no API key) and reads its event stream.
  */
 export function runClaude(opts: RunClaudeOptions): Promise<StepResult> {
   const { role } = opts;
@@ -55,7 +55,7 @@ export function runClaude(opts: RunClaudeOptions): Promise<StepResult> {
     '--effort', opts.effort,
     '--permission-mode', role.permissionMode,
     '--strict-mcp-config',
-    // Sin los ajustes ni plugins globales del usuario: el agente solo recibe lo que su rol declara.
+    // Without the user's global settings and plugins: the agent only gets what its role declares.
     '--setting-sources', 'project,local',
     '--append-system-prompt', systemPrompt(role),
   ];
@@ -119,12 +119,12 @@ export function runClaude(opts: RunClaudeOptions): Promise<StepResult> {
     const fail = (error: string): StepResult => ({
       ok: false, output: '', error, costUsd: 0, inputTokens: 0, outputTokens: 0,
     });
-    child.on('error', (err) => resolve(fail(`No se pudo lanzar Claude Code: ${err.message}`)));
+    child.on('error', (err) => resolve(fail(`Could not start Claude Code: ${err.message}`)));
     child.on('close', (code) => {
       opts.signal?.removeEventListener('abort', onAbort);
-      if (opts.signal?.aborted) resolve(fail('Detenido: la tarea se canceló.'));
+      if (opts.signal?.aborted) resolve(fail('Stopped: the task was cancelled.'));
       else if (result) resolve(result);
-      else resolve(fail(`Claude Code terminó sin resultado (código ${code}). ${oneLine(stderr, 400)}`));
+      else resolve(fail(`Claude Code exited without a result (code ${code}). ${oneLine(stderr, 400)}`));
     });
 
     child.stdin.on('error', () => {});

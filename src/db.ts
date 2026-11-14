@@ -11,29 +11,29 @@ export interface ChatMessage {
   text: string;
 }
 
-/** Cómo se presenta un agente en el tablero. No cambia sus instrucciones. */
+/** How an agent is presented on the board. It does not change its instructions. */
 export interface AgentProfile {
   name: string;
-  /** Semilla a partir de la cual se dibuja el avatar. */
+  /** Id of the agent's pixel-art character (public/office/characters). */
   avatar: string;
   description: string;
 }
 
 export interface Store {
-  /** Guarda cada cambio del planificador al momento. */
+  /** Saves every scheduler change as it happens. */
   attach(scheduler: Scheduler): void;
-  /** Carga el historial de tareas. Las que quedaron a medias se marcan como interrumpidas. */
+  /** Loads the task history. Tasks left halfway are marked as interrupted. */
   restore(scheduler: Scheduler): void;
   addChat(from: ChatMessage['from'], text: string): ChatMessage;
   chat(limit?: number): ChatMessage[];
   addProject(path: string): void;
   projects(): string[];
-  /** Perfiles personalizados por el usuario, por nombre de rol. */
+  /** Profiles customized by the user, by role name. */
   profiles(): Record<string, AgentProfile>;
   setProfile(role: string, profile: AgentProfile): void;
-  /** Resumen de resultados pasados por rol y modelo, para que el Priorizador elija mejor. */
+  /** Summary of past results by role and model, so the Prioritizer chooses better. */
   history(): string;
-  /** Relación entre tareas de ClickUp y tareas del pool. */
+  /** Link between ClickUp tasks and pool tasks. */
   linkClickUp(clickupId: string, taskId: string): void;
   clickUpTask(clickupId: string): string | null;
 }
@@ -89,7 +89,7 @@ export function openStore(file: string): Store {
       scheduler.on('task', (task: Task) => {
         putTask(task);
         addEvent.run(Date.now(), task.id, null, 'task', JSON.stringify({ status: task.status, error: task.error }));
-        // Al terminar una tarea se guarda cómo le fue a cada paso, para el historial.
+        // When a task ends, record how each step did, for the history.
         if (task.status === 'done' || task.status === 'failed') {
           for (const s of scheduler.stepsOf(task.id)) {
             if (s.status === 'skipped' || s.key === 'triage' || (s.parts?.length && s.round === 0)) continue;
@@ -106,7 +106,7 @@ export function openStore(file: string): Store {
         const task = JSON.parse(String(row.data)) as Task;
         if (task.status === 'active') {
           task.status = 'interrupted';
-          task.error = 'Interrumpida: el servidor se cerró mientras la tarea estaba en curso. Puedes reanudarla.';
+          task.error = 'Interrupted: the server stopped while the task was running. You can resume it.';
           interrupted.add(task.id);
           putTask(task);
         }
@@ -116,7 +116,7 @@ export function openStore(file: string): Store {
         const step = JSON.parse(String(row.data)) as Step;
         if (interrupted.has(step.taskId) && step.status === 'running') {
           step.status = 'failed';
-          step.error = 'Interrumpido al cerrarse el servidor.';
+          step.error = 'Interrupted when the server stopped.';
           putStep(step);
         }
         scheduler.steps.set(step.id, step);
@@ -152,6 +152,10 @@ export function openStore(file: string): Store {
       return out;
     },
 
+    setProfile(role, profile) {
+      db.prepare('INSERT OR REPLACE INTO agents (role, data) VALUES (?, ?)').run(role, JSON.stringify(profile));
+    },
+
     history() {
       const rows = db.prepare(`
         SELECT role, initial_model AS model, COUNT(*) AS n,
@@ -160,8 +164,8 @@ export function openStore(file: string): Store {
         FROM (SELECT * FROM outcomes ORDER BY id DESC LIMIT 300)
         GROUP BY role, initial_model ORDER BY role, initial_model`).all();
       return rows
-        .map((r) => `- ${r.role} empezando con ${r.model}: ${r.n} pasos, ${r.escalated} tuvieron que subir de modelo, ` +
-          `costo medio $${Number(r.cost).toFixed(3)}`)
+        .map((r) => `- ${r.role} starting with ${r.model}: ${r.n} steps, ${r.escalated} had to be escalated, ` +
+          `average cost $${Number(r.cost).toFixed(3)}`)
         .join('\n');
     },
 
@@ -172,10 +176,6 @@ export function openStore(file: string): Store {
     clickUpTask(clickupId) {
       const row = db.prepare('SELECT task_id FROM clickup_links WHERE clickup_id = ?').get(clickupId);
       return row ? String(row.task_id) : null;
-    },
-
-    setProfile(role, profile) {
-      db.prepare('INSERT OR REPLACE INTO agents (role, data) VALUES (?, ?)').run(role, JSON.stringify(profile));
     },
   };
 }

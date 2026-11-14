@@ -1,31 +1,31 @@
-// Oficina pixel-art animada: cada agente tiene su escritorio y su personaje.
+// Animated pixel-art office: every agent has a desk and a character.
 //
-// Arte de pixel-agents (https://github.com/pixel-agents-hq/pixel-agents, MIT),
-// basado en Metro City de JIK-A-4. Los personajes se generan con
-// scripts/build-pixel-assets.mjs. Este motor es propio y sencillo: un mapa de
-// casillas de 16 px, muebles ordenados por profundidad y personajes que caminan
-// por la oficina con búsqueda de caminos.
+// Art from pixel-agents (https://github.com/pixel-agents-hq/pixel-agents, MIT),
+// based on Metro City by JIK-A-4. Characters are generated with
+// scripts/build-pixel-assets.mjs. This engine is our own and small: a map of
+// 16 px tiles, furniture sorted by depth, and characters that walk around the
+// office with path finding.
 
-const T = 16; // tamaño de casilla en píxeles del arte
+const T = 16; // tile size in art pixels
 const COLS = 27;
 const ROWS = 17;
-const WALK_SPEED = 48; // px por segundo
+const WALK_SPEED = 48; // px per second
 const WALK_FRAME = 0.15;
 const WORK_FRAME = 0.3;
 const SIT_OFFSET = 6;
 
-// Hoja de personaje: filas abajo, arriba, derecha; izquierda es derecha en espejo.
+// Character sheet: rows down, up, right; left is right mirrored.
 const DIR_ROW = { down: 0, up: 1, right: 2, left: 2 };
 const FRAME = { walk: [0, 1, 2, 1], type: [3, 4], read: [5, 6], seated: 7, stand: 1 };
 
-// ── Mapa ────────────────────────────────────────────────────────────────────
+// ── Map ─────────────────────────────────────────────────────────────────────
 
 const VOID = 255;
 const WALL = 0;
 const WORK_FLOOR = 7; // floor_6.png
 const LOUNGE_FLOOR = 1; // floor_0.png
 const PARTITION = 18;
-const DOOR = [7, 8, 9];
+const DOOR = [6, 7, 8];
 
 const COLORS = {
   wall: { h: 214, s: 30, b: -100, c: -55 },
@@ -50,15 +50,18 @@ function buildTiles() {
 }
 const TILES = buildTiles();
 
-// Escritorios: casilla superior izquierda del escritorio (3×2) y orden de los roles.
+// Desks: top-left tile of each 3×2 desk. Three rows of four in the work room;
+// the Director's desk is in the lounge.
 const DESKS = {
-  priorizador: [2, 3], analista: [6, 3], arquitecto: [10, 3], disenador: [14, 3],
-  desarrollador: [2, 9], tester: [6, 9], revisor: [10, 9], director: [21, 3],
+  prioritizer: [2, 3], analyst: [6, 3], researcher: [10, 3], architect: [14, 3],
+  designer: [2, 7], developer: [6, 7], tester: [10, 7], reviewer: [14, 7],
+  security: [2, 11], documenter: [6, 11], integrator: [10, 11],
+  director: [21, 3],
 };
 
-// Muebles: [imagen, col, fila, ancho en casillas, alto en casillas, opciones]
-// El dibujo se apoya en el borde inferior de su huella. `wall`: va en la pared
-// (no bloquea el paso). `over`: va sobre otro mueble (se dibuja encima).
+// Furniture: [image, col, row, width in tiles, height in tiles, options]
+// Each drawing sits on the bottom edge of its footprint. `wall`: hangs on the
+// wall (does not block the way). `over`: sits on another piece (drawn on top).
 const FURNITURE = [
   ['DOUBLE_BOOKSHELF', 2, 0, 2, 2, { wall: true }],
   ['CLOCK', 8, 0, 1, 2, { wall: true }],
@@ -69,12 +72,12 @@ const FURNITURE = [
   ['SMALL_PAINTING', 19, 0, 1, 2, { wall: true }],
   ['LARGE_PAINTING', 23, 0, 2, 2, { wall: true }],
   ['SMALL_PAINTING_2', 25, 0, 1, 2, { wall: true }],
-  ['LARGE_PLANT', 1, 13, 2, 2, {}],
-  ['PLANT', 16, 2, 1, 1, {}],
-  ['PLANT_2', 1, 7, 1, 1, {}],
-  ['CACTUS', 17, 7, 1, 1, {}],
-  ['SMALL_TABLE_FRONT', 14, 9, 2, 2, {}],
-  ['COFFEE', 14, 9, 1, 1, { over: true }],
+  ['LARGE_PLANT', 15, 14, 2, 2, {}],
+  ['PLANT', 1, 2, 1, 1, {}],
+  ['PLANT_2', 17, 10, 1, 1, {}],
+  ['CACTUS', 1, 10, 1, 1, {}],
+  ['SMALL_TABLE_FRONT', 14, 11, 2, 2, {}],
+  ['COFFEE', 14, 11, 1, 1, { over: true }],
   ['BIN', 17, 15, 1, 1, {}],
   ['SOFA_FRONT', 21, 10, 2, 1, {}],
   ['COFFEE_TABLE', 21, 11, 2, 2, {}],
@@ -87,10 +90,10 @@ const FURNITURE = [
   ['POT', 25, 2, 1, 1, {}],
 ];
 
-// Sitios donde descansar al pasear (sofás y alrededores).
-const LOUNGE_SPOTS = [[20, 10], [23, 10], [20, 13], [23, 13], [24, 7], [19, 8], [21, 8], [15, 13], [12, 14], [8, 7]];
+// Places to rest while wandering (the sofas and around).
+const LOUNGE_SPOTS = [[20, 10], [23, 10], [20, 13], [23, 13], [24, 7], [19, 7], [21, 8], [16, 6], [13, 15], [6, 15]];
 
-// ── Recursos ────────────────────────────────────────────────────────────────
+// ── Assets ──────────────────────────────────────────────────────────────────
 
 const images = new Map();
 function loadImage(src) {
@@ -98,14 +101,14 @@ function loadImage(src) {
     images.set(src, new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error(`No se pudo cargar ${src}`));
+      img.onerror = () => reject(new Error(`Could not load ${src}`));
       img.src = src;
     }));
   }
   return images.get(src);
 }
 
-/** Coloreado tipo "Colorize" de Photoshop, como en pixel-agents: gris → tono y saturación dados. */
+/** Photoshop-style "Colorize", as in pixel-agents: grayscale → the given hue and saturation. */
 function colorize(img, { h, s, b, c }) {
   const canvas = document.createElement('canvas');
   canvas.width = img.width;
@@ -139,16 +142,16 @@ function hslToRgb(h, s, l) {
   return [r1, g1, b1].map((v) => Math.max(0, Math.min(255, Math.round((v + m) * 255))));
 }
 
-/** Pieza de pared según qué vecinos son pared (N=1, E=2, S=4, O=8), como en pixel-agents. */
+/** The wall piece depends on which neighbors are walls (N=1, E=2, S=4, W=8), as in pixel-agents. */
 function wallMask(c, r) {
   const is = (cc, rr) => TILES[rr]?.[cc] === WALL;
   return (is(c, r - 1) ? 1 : 0) | (is(c + 1, r) ? 2 : 0) | (is(c, r + 1) ? 4 : 0) | (is(c - 1, r) ? 8 : 0);
 }
 
-let staticLayer = null; // suelo ya dibujado
-let wallPieces = null; // 16 piezas de 16×32 coloreadas
+let staticLayer = null; // the floor, already drawn
+let wallPieces = null; // 16 colorized 16×32 pieces
 const furnitureImg = new Map();
-const sheets = new Map(); // id de personaje → imagen de la hoja
+const sheets = new Map(); // character id → sheet image
 
 export async function characterList() {
   return fetch('/office/characters.json').then((r) => r.json()).catch(() => []);
@@ -202,7 +205,7 @@ async function loadAssets() {
   }));
 }
 
-// ── Casillas libres y caminos ───────────────────────────────────────────────
+// ── Free tiles and paths ────────────────────────────────────────────────────
 
 const blocked = new Set();
 const key = (c, r) => `${c},${r}`;
@@ -214,7 +217,7 @@ for (const [c, r] of Object.values(DESKS)) {
   for (let y = 0; y < 2; y++) for (let x = 0; x < 3; x++) blocked.add(key(c + x, r + y));
 }
 const seatOf = (role) => {
-  const d = DESKS[role] ?? DESKS.desarrollador;
+  const d = DESKS[role] ?? DESKS.developer;
   return [d[0] + 1, d[1] + 2];
 };
 const walkable = (c, r) => {
@@ -248,7 +251,7 @@ function findPath(from, to) {
   return null;
 }
 
-// ── Personajes ──────────────────────────────────────────────────────────────
+// ── Characters ──────────────────────────────────────────────────────────────
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -264,9 +267,8 @@ class Agent {
     this.path = [];
     this.anim = 0;
     this.pause = rand(1, 6);
-    this.mode = 'idle';
     this.seated = true;
-    this.view = null; // lo que el tablero quiere que exprese
+    this.view = null; // what the board wants it to show
   }
 
   get atSeat() {
@@ -290,7 +292,7 @@ class Agent {
       if (!this.atSeat && !this.path.length) this.goTo(seatOf(this.role));
       this.pause = rand(2, 5);
     } else if (!this.path.length) {
-      // Libre: pasea, descansa en la sala o vuelve un rato a su silla.
+      // Free: wander, rest in the lounge or go back to the chair for a while.
       this.pause -= dt;
       if (this.pause <= 0) {
         const roll = Math.random();
@@ -331,7 +333,7 @@ class Agent {
     }
   }
 
-  /** Cuadro de la hoja que toca dibujar ahora. */
+  /** The sheet frame to draw now. */
   frame() {
     if (this.path.length) return FRAME.walk[Math.floor(this.anim / WALK_FRAME) % 4];
     if (this.seated && this.atSeat) {
@@ -351,20 +353,20 @@ class Agent {
   }
 }
 
-// ── Escena ──────────────────────────────────────────────────────────────────
+// ── Scene ───────────────────────────────────────────────────────────────────
 
 /**
- * Monta la oficina en `container`. Devuelve un controlador con:
- *   update(views)  views: { [rol]: { mode, reading, character, name, label, bubble } }
+ * Mounts the office in `container`. Returns a controller with:
+ *   update(views)  views: { [role]: { mode, reading, thinking, character, name, bubble } }
  *   destroy()
  * mode: 'work' | 'approval' | 'waiting' | 'speaking' | 'listening' | 'idle'
- * bubble: 'done' | 'error' | null (resultado reciente)
+ * bubble: 'done' | 'error' | null (a recent result)
  */
 export function mountOffice(container, { onAgentClick, onAgentHover } = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'office-canvas';
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', 'Oficina con los agentes en sus escritorios');
+  canvas.setAttribute('aria-label', 'Office with the agents at their desks');
   container.replaceChildren(canvas);
   const ctx = canvas.getContext('2d');
   const agents = new Map();
@@ -441,7 +443,7 @@ export function mountOffice(container, { onAgentClick, onAgentHover } = {}) {
       if (!img) continue;
       const x = c * T;
       const y = (r + h) * T - img.height;
-      const z = opts.wall ? (r + h) * T - 0.5 + (opts.over ? 1 : 0) : (r + h) * T + (opts.over ? 1 : 0);
+      const z = (r + h) * T + (opts.over ? 1 : 0);
       items.push({
         z: opts.wall ? 2 * T + 0.1 : z,
         draw: () => {
@@ -455,9 +457,9 @@ export function mountOffice(container, { onAgentClick, onAgentHover } = {}) {
       });
     }
     for (const [role, [c, r]] of Object.entries(DESKS)) {
-      const view = views[role];
+      if (!views[role]) continue; // no desk for roles the pool does not have
       const agent = agents.get(role);
-      const working = view?.mode === 'work' && agent?.sitting;
+      const working = views[role].mode === 'work' && agent?.sitting;
       const pc = working
         ? furnitureImg.get(`PC_FRONT_ON_${1 + (Math.floor(time / 220) % 3)}`)
         : furnitureImg.get('PC_FRONT_OFF');
@@ -492,7 +494,7 @@ export function mountOffice(container, { onAgentClick, onAgentHover } = {}) {
     items.sort((a, b) => a.z - b.z);
     for (const it of items) it.draw();
 
-    // Encima de todo: nombres y bocadillos.
+    // On top of everything: names and speech bubbles.
     for (const a of agents.values()) drawOverlay(a, views[a.role] ?? {}, time);
   }
 
@@ -501,7 +503,7 @@ export function mountOffice(container, { onAgentClick, onAgentHover } = {}) {
     const top = Math.round(a.y) - T + (a.sitting ? SIT_OFFSET : 0);
     const highlighted = hover === a.role;
 
-    // Nombre
+    // Name tag
     ctx.font = `bold ${highlighted ? 6 : 5}px ui-sans-serif, system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -514,24 +516,31 @@ export function mountOffice(container, { onAgentClick, onAgentHover } = {}) {
     ctx.fillStyle = '#fff';
     ctx.fillText(label, cx, ly + 0.3);
 
-    // Bocadillo
+    // Speech bubble: beside the head when seated, so it does not cover the monitor.
     const bubble = bubbleFor(view, time);
     if (!bubble) return;
     const bob = reduceMotion ? 0 : Math.round(Math.sin(time / 250) * 1);
     ctx.font = 'bold 7px ui-sans-serif, system-ui, sans-serif';
     const bw = Math.max(11, ctx.measureText(bubble.text).width + 6);
-    const bx = cx - bw / 2;
-    const by = top - 6 + bob;
+    const side = a.sitting;
+    const bx = side ? cx + 6 : cx - bw / 2;
+    const by = (side ? top + 6 : top - 6) + bob;
     ctx.fillStyle = bubble.bg;
     roundRect(bx, by - 5, bw, 10, 3);
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(cx - 2, by + 5);
-    ctx.lineTo(cx + 2, by + 5);
-    ctx.lineTo(cx, by + 8);
+    if (side) {
+      ctx.moveTo(bx, by - 1);
+      ctx.lineTo(bx, by + 3);
+      ctx.lineTo(bx - 3, by + 4);
+    } else {
+      ctx.moveTo(cx - 2, by + 5);
+      ctx.lineTo(cx + 2, by + 5);
+      ctx.lineTo(cx, by + 8);
+    }
     ctx.fill();
     ctx.fillStyle = bubble.fg;
-    ctx.fillText(bubble.text, cx, by + 0.5);
+    ctx.fillText(bubble.text, bx + bw / 2, by + 0.5);
   }
 
   function bubbleFor(view, time) {
@@ -575,7 +584,7 @@ export function mountOffice(container, { onAgentClick, onAgentHover } = {}) {
         agents.get(role).view = next[role];
       }
       if (reduceMotion) {
-        // Sin animación: cada agente aparece directamente en su sitio.
+        // Without animation: every agent appears straight at its desk.
         for (const a of agents.values()) {
           const [c, r] = seatOf(a.role);
           Object.assign(a, { col: c, row: r, x: c * T, y: r * T, path: [], seated: true, dir: 'up' });
@@ -589,7 +598,7 @@ export function mountOffice(container, { onAgentClick, onAgentHover } = {}) {
   };
 }
 
-/** Retrato fijo (cabeza y hombros, de frente) de un personaje, en un lienzo. */
+/** A still portrait (head and shoulders, facing forward) of a character, on a canvas. */
 export function portrait(id, size = 32, full = false) {
   const canvas = document.createElement('canvas');
   const h = full ? 2 * T : T + 4;

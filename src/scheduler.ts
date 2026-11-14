@@ -3,23 +3,23 @@ import { nextTier } from './models.ts';
 import type { RunFn, Step, StepResult, Task } from './types.ts';
 
 export interface SchedulerOptions {
-  /** Máximo de agentes trabajando a la vez, entre todas las tareas. */
+  /** Maximum agents working at once, across all tasks. */
   maxConcurrency: number;
-  /** Intentos por paso ante fallos de ejecución; cada reintento sube un nivel de modelo. */
+  /** Attempts per step on execution failures; each retry moves one model tier up. */
   maxAttempts: number;
   run: RunFn;
-  /** Interpreta la salida de un paso recién terminado (p. ej. su veredicto) antes de anunciarlo. */
+  /** Interprets a finished step's output (its verdict, for example) before it is announced. */
   annotate?: (step: Step) => void;
-  /** Se llama cuando un paso termina bien, antes de desbloquear a los que dependen de él. */
+  /** Called when a step finishes successfully, before the steps that depend on it are unblocked. */
   onStepFinished?: (step: Step, scheduler: Scheduler) => void;
 }
 
 /**
- * Ejecuta los pasos de todas las tareas respetando dependencias, prioridad y un
- * límite global de concurrencia. Emite:
- *   'step'     (step)        cada vez que cambia el estado de un paso
- *   'activity' (step, text)  lo último que hizo el agente de ese paso
- *   'task'     (task)        cuando una tarea se crea, termina, falla, se cancela o se reanuda
+ * Runs the steps of every task respecting dependencies, priority and a global
+ * concurrency limit. Emits:
+ *   'step'     (step)        whenever a step's state changes
+ *   'activity' (step, text)  the latest thing the step's agent did
+ *   'task'     (task)        when a task is created, finishes, fails, is cancelled or resumed
  */
 export class Scheduler extends EventEmitter {
   readonly tasks = new Map<string, Task>();
@@ -35,13 +35,13 @@ export class Scheduler extends EventEmitter {
   addTask(task: Task, steps: Step[]): void {
     this.tasks.set(task.id, task);
     for (const s of steps) this.steps.set(s.id, s);
-    // Se anuncia la tarea completa, incluidos los pasos que aún esperan a otros.
+    // Announce the whole task, including the steps still waiting for others.
     this.emit('task', task);
     for (const s of steps) this.emit('step', s);
     this.tick();
   }
 
-  /** Añade pasos a una tarea en curso (p. ej. las partes del desarrollo en paralelo). */
+  /** Adds steps to a running task (the parallel parts of the development, for example). */
   addSteps(steps: Step[]): void {
     for (const s of steps) {
       this.mustTask(s.taskId);
@@ -55,8 +55,8 @@ export class Scheduler extends EventEmitter {
   }
 
   /**
-   * Pasos de los que este aún depende: a quién está esperando. Un paso omitido
-   * no desbloquea por sí solo: se espera a aquello de lo que él dependía.
+   * The steps this one still depends on: who it is waiting for. A skipped step
+   * does not unblock by itself: it waits for what that step depended on.
    */
   waitingOn(step: Step): Step[] {
     const pending = new Map<string, Step>();
@@ -72,7 +72,7 @@ export class Scheduler extends EventEmitter {
     return [...pending.values()];
   }
 
-  /** Resuelve cuando la tarea termina o falla. */
+  /** Resolves when the task stops running (done, failed or cancelled). */
   whenFinished(taskId: string): Promise<Task> {
     const task = this.mustTask(taskId);
     if (task.status !== 'active') return Promise.resolve(task);
@@ -86,47 +86,59 @@ export class Scheduler extends EventEmitter {
     });
   }
 
-  skip(stepId: string): void {
-    const step = this.mustStep(stepId);
-    if (step.status === 'running') throw new Error(`No se puede omitir un paso en ejecución: ${stepId}`);
-    step.status = 'skipped';
-    this.emit('step', step);
+  /** Skips one or more steps, then lets the next ones start (once, after all of them are skipped). */
+  skip(...stepIds: string[]): void {
+    for (const stepId of stepIds) {
+      const step = this.mustStep(stepId);
+      if (step.status === 'running') throw new Error(`A running step cannot be skipped: ${stepId}`);
+      step.status = 'skipped';
+      this.emit('step', step);
+    }
     this.tick();
   }
 
   approve(stepId: string): void {
     const step = this.mustStep(stepId);
-    if (step.status !== 'awaiting_approval') throw new Error(`El paso no espera aprobación: ${stepId}`);
+    if (step.status !== 'awaiting_approval') throw new Error(`The step is not waiting for approval: ${stepId}`);
     step.status = 'done';
+    step.error = null;
     this.emit('step', step);
     this.tick();
   }
 
-  /** El usuario rechaza un paso que esperaba aprobación: se rehace con sus comentarios. */
+  /** The user rejects a step that was waiting for approval: it is redone with their feedback. */
   reject(stepId: string, feedback: string): void {
     const step = this.mustStep(stepId);
-    if (step.status !== 'awaiting_approval') throw new Error(`El paso no espera aprobación: ${stepId}`);
+    if (step.status !== 'awaiting_approval') throw new Error(`The step is not waiting for approval: ${stepId}`);
     this.rework(stepId, feedback);
   }
 
+  /** Records a problem on a step without changing its state (a failed publish, for example). */
+  note(stepId: string, error: string | null): void {
+    const step = this.mustStep(stepId);
+    step.error = error;
+    this.emit('step', step);
+  }
+
   /**
-   * Manda un paso a rehacerse con observaciones, subiendo un nivel de modelo, y
-   * devuelve a 'waiting' los pasos de `alsoReset` (los que deben repetirse después).
+   * Sends a step back to be redone with feedback, one model tier up, and puts
+   * the steps in `alsoReset` (the ones that must be repeated afterwards) back to waiting.
    */
   rework(stepId: string, feedback: string, alsoReset: string[] = []): void {
     const step = this.mustStep(stepId);
-    if (step.status === 'running') throw new Error(`No se puede rehacer un paso en ejecución: ${stepId}`);
+    if (step.status === 'running') throw new Error(`A running step cannot be redone: ${stepId}`);
     step.round += 1;
     step.attempt = 0;
     step.feedback.push(feedback);
     step.verdict = null;
     step.error = null;
-    this.escalate(step, `subido tras rechazo (vuelta ${step.round})`);
+    this.escalate(step, `escalated after rejection (round ${step.round})`);
     step.status = 'waiting';
     this.emit('step', step);
     for (const id of alsoReset) {
       const other = this.mustStep(id);
-      if (other.status === 'running') throw new Error(`No se puede reiniciar un paso en ejecución: ${id}`);
+      if (other.status === 'running') throw new Error(`A running step cannot be reset: ${id}`);
+      if (other.status === 'skipped') continue;
       other.status = 'waiting';
       other.verdict = null;
       other.attempt = 0;
@@ -139,11 +151,11 @@ export class Scheduler extends EventEmitter {
     this.stop(taskId, 'failed', error);
   }
 
-  /** Detiene una tarea en curso: los agentes que estén trabajando se interrumpen. */
+  /** Stops a running task: the agents still working are interrupted. */
   cancel(taskId: string): void {
     const task = this.mustTask(taskId);
-    if (task.status !== 'active') throw new Error('Solo se puede cancelar una tarea en curso');
-    this.stop(taskId, 'cancelled', 'Cancelada por el usuario.');
+    if (task.status !== 'active') throw new Error('Only a running task can be cancelled');
+    this.stop(taskId, 'cancelled', 'Cancelled by the user.');
   }
 
   private stop(taskId: string, status: 'failed' | 'cancelled', error: string): void {
@@ -157,16 +169,16 @@ export class Scheduler extends EventEmitter {
   }
 
   /**
-   * Vuelve a poner en marcha una tarea detenida. Los pasos que no terminaron
-   * se repiten desde el principio; lo terminado se conserva. No arranca nada:
-   * quien llama decide si hace falta algo más y luego llama a tick().
-   * Devuelve cuántos pasos se reiniciaron.
+   * Restarts a stopped task. Steps that did not finish are repeated from the
+   * start; finished work is kept. Starts nothing by itself: the caller decides
+   * whether anything else is needed and then calls tick().
+   * Returns how many steps were reset.
    */
   reactivate(taskId: string): number {
     const task = this.mustTask(taskId);
-    if (task.status === 'active' || task.status === 'done') throw new Error('La tarea no está detenida');
+    if (task.status === 'active' || task.status === 'done') throw new Error('The task is not stopped');
     if ([...this.running.keys()].some((id) => this.steps.get(id)?.taskId === taskId)) {
-      throw new Error('Aún hay agentes de esta tarea terminando; inténtalo en unos segundos');
+      throw new Error('Some of this task\'s agents are still stopping; try again in a few seconds');
     }
     task.status = 'active';
     task.error = null;
@@ -187,7 +199,7 @@ export class Scheduler extends EventEmitter {
   private escalate(step: Step, reason: string): void {
     const up = nextTier(step.model);
     if (!up) return;
-    step.modelReason = `${up}: ${reason} (antes ${step.model})`;
+    step.modelReason = `${up}: ${reason} (was ${step.model})`;
     step.model = up;
   }
 
@@ -265,7 +277,7 @@ export class Scheduler extends EventEmitter {
     step.inputTokens += result.inputTokens;
     step.outputTokens += result.outputTokens;
 
-    // La tarea se detuvo mientras este agente trabajaba: se guarda lo hecho, sin seguir el flujo.
+    // The task stopped while this agent was working: keep what it did, without moving the flow on.
     if (this.tasks.get(step.taskId)?.status !== 'active') {
       if (result.ok) {
         step.error = null;
@@ -274,7 +286,7 @@ export class Scheduler extends EventEmitter {
         step.status = 'done';
       } else {
         step.status = 'failed';
-        step.error = result.error ?? 'Detenido';
+        step.error = result.error ?? 'Stopped';
       }
       this.emit('step', step);
       this.tick();
@@ -282,15 +294,15 @@ export class Scheduler extends EventEmitter {
     }
 
     if (!result.ok) {
-      step.error = result.error ?? 'fallo sin detalle';
+      step.error = result.error ?? 'failed without details';
       if (step.attempt < this.opts.maxAttempts) {
-        this.escalate(step, `subido tras fallo (intento ${step.attempt})`);
+        this.escalate(step, `escalated after a failure (attempt ${step.attempt})`);
         step.status = 'queued';
         this.emit('step', step);
       } else {
         step.status = 'failed';
         this.emit('step', step);
-        this.failTask(step.taskId, `${step.title} falló: ${step.error}`);
+        this.failTask(step.taskId, `${step.title} failed: ${step.error}`);
       }
       this.tick();
       return;
@@ -311,13 +323,13 @@ export class Scheduler extends EventEmitter {
 
   private mustStep(id: string): Step {
     const s = this.steps.get(id);
-    if (!s) throw new Error(`Paso desconocido: ${id}`);
+    if (!s) throw new Error(`Unknown step: ${id}`);
     return s;
   }
 
   private mustTask(id: string): Task {
     const t = this.tasks.get(id);
-    if (!t) throw new Error(`Tarea desconocida: ${id}`);
+    if (!t) throw new Error(`Unknown task: ${id}`);
     return t;
   }
 }

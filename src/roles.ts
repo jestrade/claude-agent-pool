@@ -6,57 +6,67 @@ import type { Effort, ModelTier } from './types.ts';
 export interface Role {
   name: string;
   title: string;
-  /** Qué hace el rol, en una frase, para mostrarlo en el tablero. */
+  /** What the role does, in one sentence, for the board. */
   description: string;
-  /** Lista de herramientas permitidas, en el formato de --allowedTools. */
+  /** Allowed tools, in --allowedTools format. */
   allowedTools: string[];
   disallowedTools: string[];
   permissionMode: 'default' | 'acceptEdits';
   model: ModelTier;
   effort: Effort;
   systemPrompt: string;
-  /** Skills declaradas en el rol (`plugin:skill` o `skill` de ~/.claude/skills). */
+  /** Skills declared by the role (`plugin:skill`, or `skill` from ~/.claude/skills). */
   skills: string[];
-  /** Plugin con las skills del rol, montado por el pool al arrancar. */
+  /** Plugin holding the role's skills, built by the pool at startup. */
   pluginDir?: string | null;
-  /** Nombres con los que el agente ve sus skills. */
+  /** The names the agent sees its skills under. */
   availableSkills?: string[];
 }
 
-/** Solo lectura: explorar el repo y consultar git, sin modificar nada. */
+/** Read-only: explore the repository and query git, without changing anything. */
 const READONLY_TOOLS = [
   'Read',
   ...['ls', 'find', 'grep', 'rg', 'cat', 'head', 'tail', 'wc', 'sort', 'tree'].map((c) => `Bash(${c}:*)`),
   ...['log', 'diff', 'status', 'show', 'ls-files'].map((c) => `Bash(git ${c}:*)`),
 ];
 
-/** Lectura, edición y terminal dentro del directorio de trabajo. */
+/** Read, edit and run commands inside the working folder. */
 const FULL_TOOLS = ['Read', 'Edit', 'Write', 'Bash'];
 
-/** Sin herramientas: solo conversa. */
-const NO_TOOLS_DENY = ['Bash', 'Read', 'Edit', 'Write', 'NotebookEdit', 'WebSearch', 'Task'];
+/** No tools: conversation only. */
+const NO_TOOLS_DENY = ['Bash', 'Read', 'Edit', 'Write', 'NotebookEdit', 'WebSearch', 'WebFetch', 'Task'];
 
 const PRESETS = {
   none: { allowedTools: [], disallowedTools: NO_TOOLS_DENY, permissionMode: 'default' },
-  readonly: { allowedTools: READONLY_TOOLS, disallowedTools: ['Edit', 'Write', 'NotebookEdit'], permissionMode: 'default' },
-  full: { allowedTools: FULL_TOOLS, disallowedTools: [], permissionMode: 'acceptEdits' },
+  readonly: {
+    allowedTools: READONLY_TOOLS,
+    disallowedTools: ['Edit', 'Write', 'NotebookEdit', 'WebSearch', 'WebFetch'],
+    permissionMode: 'default',
+  },
+  research: {
+    allowedTools: [...READONLY_TOOLS, 'WebSearch', 'WebFetch'],
+    disallowedTools: ['Edit', 'Write', 'NotebookEdit'],
+    permissionMode: 'default',
+  },
+  full: { allowedTools: FULL_TOOLS, disallowedTools: ['WebSearch', 'WebFetch'], permissionMode: 'acceptEdits' },
 } as const;
 
-export function parseRole(source: string, file = 'rol'): Role {
+type Preset = keyof typeof PRESETS;
+const isPreset = (v: unknown): v is Preset => typeof v === 'string' && v in PRESETS;
+
+export function parseRole(source: string, file = 'role'): Role {
   const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(source);
-  if (!m) throw new Error(`${file}: falta la cabecera entre líneas ---`);
+  if (!m) throw new Error(`${file}: missing the header between --- lines`);
   const meta: Record<string, string> = {};
   for (const line of m[1]!.split('\n')) {
     const i = line.indexOf(':');
     if (i > 0) meta[line.slice(0, i).trim()] = line.slice(i + 1).trim();
   }
   const { name, title, tools, model, effort } = meta;
-  if (!name || !title) throw new Error(`${file}: faltan name o title`);
-  if (tools !== 'readonly' && tools !== 'full' && tools !== 'none') {
-    throw new Error(`${file}: tools debe ser readonly, full o none`);
-  }
-  if (!isModelTier(model)) throw new Error(`${file}: modelo no válido: ${model}`);
-  if (!isEffort(effort)) throw new Error(`${file}: esfuerzo no válido: ${effort}`);
+  if (!name || !title) throw new Error(`${file}: name or title is missing`);
+  if (!isPreset(tools)) throw new Error(`${file}: tools must be one of ${Object.keys(PRESETS).join(', ')}`);
+  if (!isModelTier(model)) throw new Error(`${file}: invalid model: ${model}`);
+  if (!isEffort(effort)) throw new Error(`${file}: invalid effort: ${effort}`);
   const preset = PRESETS[tools];
   return {
     name,

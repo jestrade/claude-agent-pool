@@ -4,37 +4,49 @@ import type { Scheduler } from './scheduler.ts';
 import type { DevPart, Step, Task, Verdict } from './types.ts';
 
 /**
- * Grafo de pasos de una tarea:
+ * The steps of a task:
  *
- *   triage → spec → diseno_tecnico ┐
- *                 → diseno_visual  ┴→ desarrollo → pruebas  ┐ (en paralelo)
- *                                                → revision ┘
+ *   triage → spec → research → tech_design   ┐
+ *                            → visual_design ┴→ dev → tests    ┐
+ *                                                   → review   ├→ docs → integration
+ *                                                   → security ┘
  *
- * Si pruebas o revisión rechazan, desarrollo se rehace con sus observaciones
- * y ambas se repiten, hasta `maxRounds` vueltas.
+ * Optional steps are skipped when the Prioritizer says they are not needed.
+ * tests, review and security run in parallel; if any of them rejects, dev is
+ * redone with their feedback and they run again, up to `maxRounds` rounds.
  *
- * Si el Arquitecto reparte el trabajo en partes con archivos distintos, cada
- * parte la hace un Desarrollador en paralelo en su propia copia del repo, y el
- * paso de desarrollo pasa a integrarlas (y, en vueltas siguientes, a corregir).
+ * If the Architect splits the work into parts that touch different files, each
+ * part is done by a Developer in parallel in its own copy of the repository,
+ * and the dev step integrates them (and, in later rounds, fixes what is reported).
+ *
+ * The integration step commits on the task branch and always waits for the
+ * user's approval; the branch is pushed and the pull request opened only then.
  */
 const PLAN: { key: string; role: string; dependsOn: string[] }[] = [
-  { key: 'triage', role: 'priorizador', dependsOn: [] },
-  { key: 'spec', role: 'analista', dependsOn: ['triage'] },
-  { key: 'diseno_tecnico', role: 'arquitecto', dependsOn: ['spec'] },
-  { key: 'diseno_visual', role: 'disenador', dependsOn: ['spec'] },
-  { key: 'desarrollo', role: 'desarrollador', dependsOn: ['diseno_tecnico', 'diseno_visual'] },
-  { key: 'pruebas', role: 'tester', dependsOn: ['desarrollo'] },
-  { key: 'revision', role: 'revisor', dependsOn: ['desarrollo'] },
+  { key: 'triage', role: 'prioritizer', dependsOn: [] },
+  { key: 'spec', role: 'analyst', dependsOn: ['triage'] },
+  { key: 'research', role: 'researcher', dependsOn: ['spec'] },
+  { key: 'tech_design', role: 'architect', dependsOn: ['research'] },
+  { key: 'visual_design', role: 'designer', dependsOn: ['research'] },
+  { key: 'dev', role: 'developer', dependsOn: ['tech_design', 'visual_design'] },
+  { key: 'tests', role: 'tester', dependsOn: ['dev'] },
+  { key: 'review', role: 'reviewer', dependsOn: ['dev'] },
+  { key: 'security', role: 'security', dependsOn: ['dev'] },
+  { key: 'docs', role: 'documenter', dependsOn: ['tests', 'review', 'security'] },
+  { key: 'integration', role: 'integrator', dependsOn: ['docs'] },
 ];
 
-const OPTIONAL = new Set(['diseno_tecnico', 'diseno_visual']);
-const CHECKS = ['pruebas', 'revision'];
+/** Optional steps that run unless the Prioritizer says they are not needed. */
+const ON_BY_DEFAULT = new Set(['tech_design', 'visual_design']);
+/** Optional steps that run only when the Prioritizer asks for them. */
+const OFF_BY_DEFAULT = new Set(['research', 'security', 'docs']);
+const CHECKS = ['tests', 'review', 'security'];
 const MAX_PARTS = 4;
 
 export interface PipelineOptions {
-  /** Pasos que esperan aprobación del usuario al terminar (p. ej. ['spec']). */
+  /** Steps that wait for the user's approval when they finish (e.g. ['spec']). */
   gates?: string[];
-  /** Máximo de vueltas de retrabajo del desarrollo. */
+  /** Maximum rework rounds of the development. */
   maxRounds?: number;
 }
 
@@ -43,7 +55,9 @@ export const stepId = (taskId: string, key: string) => `${taskId}:${key}`;
 export function buildSteps(task: Task, roles: Map<string, Role>, opts: PipelineOptions = {}): Step[] {
   return PLAN.map(({ key, role: roleName, dependsOn }) => {
     const role = roles.get(roleName);
-    if (!role) throw new Error(`Falta el rol ${roleName}`);
+    if (!role) throw new Error(`Missing role: ${roleName}`);
+    // Without a branch of its own (working in place) there is nothing to integrate.
+    const skipped = key === 'integration' && !task.branch;
     return {
       id: stepId(task.id, key),
       taskId: task.id,
@@ -51,14 +65,14 @@ export function buildSteps(task: Task, roles: Map<string, Role>, opts: PipelineO
       role: roleName,
       title: role.title,
       dependsOn: dependsOn.map((d) => stepId(task.id, d)),
-      status: 'waiting',
+      status: skipped ? 'skipped' : 'waiting',
       model: role.model,
       initialModel: role.model,
       effort: role.effort,
-      modelReason: `${role.model}: valor por defecto del rol`,
+      modelReason: skipped ? 'skipped: the task works in place, without a branch' : `${role.model}: the role's default`,
       round: 0,
       attempt: 0,
-      gate: opts.gates?.includes(key) ?? false,
+      gate: key === 'integration' || (opts.gates?.includes(key) ?? false),
       feedback: [],
       output: '',
       verdict: null,
@@ -73,7 +87,7 @@ export function buildSteps(task: Task, roles: Map<string, Role>, opts: PipelineO
   });
 }
 
-/** Extrae el JSON de la respuesta del Priorizador (bloque ```json o el primer objeto). */
+/** Extracts the JSON from the Prioritizer's answer (a ```json block or the first object). */
 export function parseTriage(output: string): any | null {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(output);
   const raw = fenced ? fenced[1]! : output.slice(output.indexOf('{'), output.lastIndexOf('}') + 1);
@@ -85,44 +99,57 @@ export function parseTriage(output: string): any | null {
   }
 }
 
-/** Lee la última línea `VEREDICTO: …`. Sin veredicto claro se considera rechazado. */
+/** Reads the last `VERDICT: …` line. Without a clear verdict it counts as rejected. */
 export function parseVerdict(output: string): Verdict {
-  const all = [...output.matchAll(/VEREDICTO:\s*\**\s*(APROBADO|RECHAZADO)/gi)];
-  return all.at(-1)?.[1]?.toUpperCase() === 'APROBADO' ? 'approved' : 'rejected';
+  const all = [...output.matchAll(/VERDICT:\s*\**\s*(APPROVED|REJECTED)/gi)];
+  return all.at(-1)?.[1]?.toUpperCase() === 'APPROVED' ? 'approved' : 'rejected';
 }
 
-/** Aplica la decisión del Priorizador: prioridad, modelo y esfuerzo por paso, y pasos omitidos. */
-export function applyTriage(triage: any, task: Task, scheduler: Scheduler): void {
-  const p = Number(triage?.prioridad);
-  if (Number.isInteger(p) && p >= 1 && p <= 5) task.priority = p;
+/** The Integrator's answer: a `TITLE:` line, then the pull request body. */
+export function parsePullRequest(output: string, fallbackTitle: string): { title: string; body: string } {
+  const lines = output.trim().split('\n');
+  const i = lines.findIndex((l) => /^\s*`?TITLE:/i.test(l));
+  if (i < 0) return { title: fallbackTitle, body: output.trim() };
+  const title = lines[i]!.replace(/^\s*`?TITLE:\s*/i, '').replace(/`\s*$/, '').trim() || fallbackTitle;
+  return { title, body: lines.slice(i + 1).join('\n').trim() };
+}
 
-  // Primero se asignan todos los modelos y solo después se omiten pasos: omitir
-  // desbloquea a los siguientes, que deben arrancar ya con su modelo definitivo.
+/** Applies the Prioritizer's decision: priority, model and effort per step, and skipped steps. */
+export function applyTriage(triage: any, task: Task, scheduler: Scheduler): void {
+  const p = Number(triage?.priority);
+  if (Number.isInteger(p) && p >= 1 && p <= 5) task.priority = p;
+  const plan: Record<string, any> = triage?.steps && typeof triage.steps === 'object' ? triage.steps : {};
+
+  // Assign every model first and skip steps afterwards: skipping unblocks the
+  // next steps, which must start with their final model.
   const toSkip: Step[] = [];
-  for (const [key, cfg] of Object.entries<any>(triage?.pasos ?? {})) {
-    const step = scheduler.steps.get(stepId(task.id, key));
-    if (!step || step.key === 'triage' || !cfg || typeof cfg !== 'object') continue;
-    if (OPTIONAL.has(step.key) && cfg.necesario === false) {
-      step.modelReason = `omitido: ${cfg.motivo ?? 'no hace falta'}`;
+  for (const step of scheduler.stepsOf(task.id)) {
+    if (step.key === 'triage' || step.status !== 'waiting') continue;
+    const cfg = plan[step.key];
+    const off = (OFF_BY_DEFAULT.has(step.key) && cfg?.needed !== true)
+      || (ON_BY_DEFAULT.has(step.key) && cfg?.needed === false);
+    if (off) {
+      step.modelReason = `skipped: ${cfg?.reason ?? 'not needed for this task'}`;
       toSkip.push(step);
       continue;
     }
-    if (isModelTier(cfg.modelo)) {
-      step.model = cfg.modelo;
-      step.initialModel = cfg.modelo;
-      step.modelReason = `${cfg.modelo}: ${cfg.motivo ?? 'elegido por el Priorizador'}`;
+    if (!cfg || typeof cfg !== 'object') continue;
+    if (isModelTier(cfg.model)) {
+      step.model = cfg.model;
+      step.initialModel = cfg.model;
+      step.modelReason = `${cfg.model}: ${cfg.reason ?? 'chosen by the Prioritizer'}`;
     }
-    if (isEffort(cfg.esfuerzo)) step.effort = cfg.esfuerzo;
+    if (isEffort(cfg.effort)) step.effort = cfg.effort;
   }
-  for (const step of toSkip) scheduler.skip(step.id);
+  if (toSkip.length) scheduler.skip(...toSkip.map((s) => s.id));
 }
 
 /**
- * Lee el reparto en partes del diseño técnico (bloque ```partes). Solo se acepta
- * si hay entre 2 y 4 partes, cada una con archivos, y ningún archivo se repite.
+ * Reads the split into parts from the technical design (a ```parts block). It
+ * is accepted only with 2 to 4 parts, each with files, and no file repeated.
  */
 export function parseParts(output: string): DevPart[] | null {
-  const m = /```partes\s*([\s\S]*?)```/.exec(output);
+  const m = /```parts\s*([\s\S]*?)```/.exec(output);
   if (!m) return null;
   let raw: unknown;
   try {
@@ -134,47 +161,57 @@ export function parseParts(output: string): DevPart[] | null {
   const seen = new Set<string>();
   const parts: DevPart[] = [];
   for (const p of raw) {
-    const archivos = Array.isArray(p?.archivos)
-      ? p.archivos.filter((f: unknown): f is string => typeof f === 'string' && f.trim() !== '')
+    const files = Array.isArray(p?.files)
+      ? p.files.filter((f: unknown): f is string => typeof f === 'string' && f.trim() !== '')
       : [];
-    if (typeof p?.titulo !== 'string' || archivos.length === 0) return null;
-    for (const f of archivos) {
+    if (typeof p?.title !== 'string' || files.length === 0) return null;
+    for (const f of files) {
       const norm = f.trim().replace(/^\.\//, '');
       if (seen.has(norm)) return null;
       seen.add(norm);
     }
-    parts.push({ titulo: p.titulo.trim(), descripcion: String(p.descripcion ?? '').trim(), archivos });
+    parts.push({ title: p.title.trim(), description: String(p.description ?? '').trim(), files });
   }
   return parts;
 }
 
-/** Sustituye el desarrollo único por partes en paralelo, que luego integra el paso de desarrollo. */
+/** Replaces the single development step with parallel parts, which the dev step then integrates. */
 export function splitDevelopment(task: Task, parts: DevPart[], scheduler: Scheduler): void {
-  const dev = scheduler.steps.get(stepId(task.id, 'desarrollo'));
+  const dev = scheduler.steps.get(stepId(task.id, 'dev'));
   if (!dev || dev.status !== 'waiting' || dev.parts?.length) return;
   const partSteps: Step[] = parts.map((part, i) => ({
     ...structuredClone(dev),
-    id: stepId(task.id, `desarrollo_${i + 1}`),
-    key: `desarrollo_${i + 1}`,
-    title: `${dev.title} · parte ${i + 1}`,
+    id: stepId(task.id, `dev_${i + 1}`),
+    key: `dev_${i + 1}`,
+    title: `${dev.title} · part ${i + 1}`,
     part,
     parts: undefined,
     gate: false,
-    modelReason: `${dev.modelReason} · parte: ${part.titulo}`,
+    modelReason: `${dev.modelReason} · part: ${part.title}`,
   }));
   dev.parts = partSteps.map((p) => p.id);
   dev.dependsOn = dev.parts;
-  dev.modelReason = `integra ${parts.length} partes en paralelo; si hay que corregir: ${dev.modelReason}`;
+  dev.modelReason = `integrates ${parts.length} parallel parts; if fixes are needed: ${dev.modelReason}`;
   scheduler.addSteps(partSteps);
   scheduler.emit('step', dev);
 }
 
-/** Anota el veredicto de pruebas y revisión a partir de su informe. */
+/** Records the verdict of the checks from their reports. */
 export function annotateStep(step: Step): void {
   if (CHECKS.includes(step.key)) step.verdict = parseVerdict(step.output);
 }
 
-/** Lógica del flujo que el planificador ejecuta cada vez que un paso termina bien. */
+function checksOf(task: Task, scheduler: Scheduler): Step[] {
+  return CHECKS.map((k) => scheduler.steps.get(stepId(task.id, k))).filter(
+    (c): c is Step => !!c && c.status !== 'skipped',
+  );
+}
+
+function checksFeedback(rejected: Step[]): string {
+  return rejected.map((c) => `### Feedback from ${c.title}\n\n${c.output}`).join('\n\n');
+}
+
+/** The flow's logic, run by the scheduler each time a step finishes successfully. */
 export function makeStepHook(opts: PipelineOptions = {}) {
   const maxRounds = opts.maxRounds ?? 2;
 
@@ -182,13 +219,12 @@ export function makeStepHook(opts: PipelineOptions = {}) {
     const task = scheduler.tasks.get(step.taskId)!;
 
     if (step.key === 'triage') {
-      const triage = parseTriage(step.output);
-      // Si la respuesta no es JSON válido, se mantienen los valores por defecto de cada rol.
-      if (triage) applyTriage(triage, task, scheduler);
+      // An answer that is not valid JSON keeps each role's defaults (and the default skips).
+      applyTriage(parseTriage(step.output) ?? {}, task, scheduler);
       return;
     }
 
-    if (step.key === 'diseno_tecnico') {
+    if (step.key === 'tech_design') {
       const parts = task.branch ? parseParts(step.output) : null;
       if (parts) splitDevelopment(task, parts, scheduler);
       return;
@@ -196,18 +232,18 @@ export function makeStepHook(opts: PipelineOptions = {}) {
 
     if (!CHECKS.includes(step.key)) return;
 
-    // Pruebas y revisión corren en paralelo: se decide cuando las dos han terminado.
-    const checks = CHECKS.map((k) => scheduler.steps.get(stepId(task.id, k))!);
+    // The checks run in parallel: decide once all of them have finished.
+    const checks = checksOf(task, scheduler);
     if (checks.some((c) => c.status !== 'done')) return;
     const rejected = checks.filter((c) => c.verdict === 'rejected');
     if (rejected.length === 0) return;
 
-    const dev = scheduler.steps.get(stepId(task.id, 'desarrollo'))!;
+    const dev = scheduler.steps.get(stepId(task.id, 'dev'))!;
     const allowed = task.roundsAllowed ?? maxRounds;
     if (dev.round >= allowed) {
       scheduler.failTask(
         task.id,
-        `Rechazado tras ${allowed} vueltas de retrabajo por: ${rejected.map((c) => c.title).join(' y ')}`,
+        `Rejected after ${allowed} rework rounds by: ${rejected.map((c) => c.title).join(' and ')}`,
       );
       return;
     }
@@ -215,22 +251,18 @@ export function makeStepHook(opts: PipelineOptions = {}) {
   };
 }
 
-function checksFeedback(rejected: Step[]): string {
-  return rejected.map((c) => `### Observaciones de ${c.title}\n\n${c.output}`).join('\n\n');
-}
-
 /**
- * Reanuda una tarea cancelada, fallida o interrumpida. Si falló porque se
- * agotaron las vueltas de retrabajo, concede una vuelta más al desarrollo.
+ * Resumes a cancelled, failed or interrupted task. If it failed because the
+ * rework rounds ran out, the development is granted one more round.
  */
 export function resumeTask(taskId: string, scheduler: Scheduler, maxRounds = 2): void {
   const task = scheduler.tasks.get(taskId);
-  if (!task) throw new Error(`Tarea desconocida: ${taskId}`);
+  if (!task) throw new Error(`Unknown task: ${taskId}`);
   const reset = scheduler.reactivate(taskId);
-  const checks = CHECKS.map((k) => scheduler.steps.get(stepId(task.id, k))).filter((c): c is Step => !!c);
+  const checks = checksOf(task, scheduler);
   const rejected = checks.filter((c) => c.status === 'done' && c.verdict === 'rejected');
   if (reset === 0 && rejected.length > 0) {
-    const dev = scheduler.steps.get(stepId(task.id, 'desarrollo'))!;
+    const dev = scheduler.steps.get(stepId(task.id, 'dev'))!;
     task.roundsAllowed = Math.max(task.roundsAllowed ?? maxRounds, dev.round) + 1;
     scheduler.rework(dev.id, checksFeedback(rejected), checks.map((c) => c.id));
     return;
@@ -238,7 +270,7 @@ export function resumeTask(taskId: string, scheduler: Scheduler, maxRounds = 2):
   scheduler.tick();
 }
 
-/** Texto de entrada para el agente de un paso: la tarea más lo que produjeron los pasos previos. */
+/** The input for a step's agent: the task plus what earlier steps produced. */
 export function buildPrompt(step: Step, task: Task, scheduler: Scheduler, history = ''): string {
   const out = (key: string): string => {
     const s = scheduler.steps.get(stepId(task.id, key));
@@ -246,50 +278,61 @@ export function buildPrompt(step: Step, task: Task, scheduler: Scheduler, histor
   };
   const section = (title: string, body: string) => (body ? `\n\n## ${title}\n\n${body}` : '');
 
-  let prompt = `## Tarea\n\n${task.prompt}\n\nRepositorio: tu directorio actual (${step.workdir ?? task.workdir}).`;
-  const spec = section('Especificación', out('spec'));
-  const tech = section('Diseño técnico', out('diseno_tecnico'));
-  const visual = section('Diseño visual', out('diseno_visual'));
-  const devSummary = section('Resumen del Desarrollador', out('desarrollo'));
+  let prompt = `## Task\n\n${task.prompt}\n\nRepository: your current directory (${step.workdir ?? task.workdir}).`;
+  const spec = section('Specification', out('spec'));
+  const research = section('Research brief', out('research'));
+  const tech = section('Technical design', out('tech_design'));
+  const visual = section('Visual design', out('visual_design'));
+  const devSummary = section('Developer summary', out('dev'));
 
   if (step.part) {
-    const { titulo, descripcion, archivos } = step.part;
-    prompt += spec + tech + visual;
+    const { title, description, files } = step.part;
+    prompt += spec + research + tech + visual;
     prompt += section(
-      `Tu parte: ${titulo}`,
-      `${descripcion}\n\nArchivos que te tocan:\n${archivos.map((f) => `- ${f}`).join('\n')}\n\n` +
-        'Otros desarrolladores hacen el resto en paralelo, en otras copias del repositorio. ' +
-        'Modifica o crea solo estos archivos; no toques los demás aunque veas que les falta algo.',
+      `Your part: ${title}`,
+      `${description}\n\nYour files:\n${files.map((f) => `- ${f}`).join('\n')}\n\n` +
+        'Other developers are doing the rest in parallel, in other copies of the repository. ' +
+        'Only modify or create these files; do not touch the others even if you see something missing.',
     );
     return prompt;
   }
 
   switch (step.key) {
     case 'triage':
-      prompt += section('Historial de resultados de tareas anteriores', history);
+      prompt += section('History of results from earlier tasks', history);
       break;
-    case 'diseno_tecnico':
-    case 'diseno_visual':
+    case 'research':
       prompt += spec;
       break;
-    case 'desarrollo':
-      prompt += spec + tech + visual;
+    case 'tech_design':
+    case 'visual_design':
+      prompt += spec + research;
       break;
-    case 'pruebas':
+    case 'dev':
+      prompt += spec + research + tech + visual;
+      break;
+    case 'tests':
+    case 'security':
+    case 'docs':
       prompt += spec + devSummary;
       break;
-    case 'revision':
+    case 'review':
       prompt += spec + tech + devSummary;
+      break;
+    case 'integration':
+      prompt += spec + devSummary + section('Test report', out('tests')) + section('Documentation changes', out('docs'));
       break;
   }
   if (step.feedback.length) {
     const previous =
-      step.key === 'desarrollo'
-        ? 'Tus cambios anteriores siguen en el directorio.'
-        : `Tu versión anterior:\n\n${step.output.trim()}`;
+      step.key === 'dev'
+        ? 'Your earlier changes are still in the directory.'
+        : step.key === 'integration'
+          ? 'Your earlier commit is on the branch; amend it or add to it as needed.'
+          : `Your previous version:\n\n${step.output.trim()}`;
     prompt += section(
-      `Correcciones pedidas (vuelta ${step.round})`,
-      `${previous}\n\nCorrige lo siguiente:\n\n${step.feedback.at(-1)}`,
+      `Requested changes (round ${step.round})`,
+      `${previous}\n\nFix the following:\n\n${step.feedback.at(-1)}`,
     );
   }
   return prompt;

@@ -10,12 +10,13 @@ const state = {
   limits: null,
   maxConcurrency: 0,
   directorBusy: false,
+  clickUp: null,
 };
 let openStepId = null;
 
 const $ = (id) => document.getElementById(id);
 
-/** Crea un elemento. El texto siempre entra como texto, nunca como HTML. */
+/** Creates an element. Text always goes in as text, never as HTML. */
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -31,18 +32,86 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
-// ── Oficina y personajes ────────────────────────────────────────────────────
-// Personajes pixel-art (pixel-agents): cada agente tiene su escritorio en la oficina.
+// The order agents are listed in: the Director first, then the flow's order.
+const ROLE_ORDER = [
+  'director', 'prioritizer', 'analyst', 'researcher', 'architect', 'designer', 'developer',
+  'tester', 'reviewer', 'security', 'documenter', 'integrator',
+];
+// Roles that read rather than type while they work, in the office.
+const READERS = new Set(['prioritizer', 'analyst', 'researcher', 'architect', 'designer', 'reviewer', 'security']);
 
-/** Retrato fijo de un personaje. */
+const STATUS = {
+  waiting: 'Waiting',
+  queued: 'Queued',
+  running: 'Working',
+  awaiting_approval: 'Needs your approval',
+  done: 'Done',
+  failed: 'Failed',
+  skipped: 'Skipped',
+};
+const TASK_STATUS = {
+  active: 'Running', done: 'Done', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted',
+};
+const RESUMABLE = ['failed', 'cancelled', 'interrupted'];
+// PARTS: the parallel parts of the development, when the Architect split it.
+const GRAPH = [
+  ['triage'], ['spec'], ['research'], ['tech_design', 'visual_design'], 'PARTS', ['dev'],
+  ['tests', 'review', 'security'], ['docs'], ['integration'],
+];
+const LIVE = ['running', 'awaiting_approval', 'waiting', 'queued'];
+
+const money = (n) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
+const baseName = (p) => p.split('/').filter(Boolean).pop() ?? p;
+const profileOf = (role) => state.profiles[role] ?? { name: role, avatar: 'char_01', description: '' };
+const agentName = (step) => profileOf(step.role).name;
+
+function elapsed(from, to = Date.now()) {
+  const s = Math.max(0, Math.round((to - from) / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+/** Who a step is waiting for. A skipped step does not unblock: look at what it depended on. */
+function waitingOn(step) {
+  const pending = new Map();
+  const visit = (ids) => {
+    for (const id of ids) {
+      const dep = state.steps.get(id);
+      if (!dep || dep.status === 'done') continue;
+      if (dep.status === 'skipped') visit(dep.dependsOn);
+      else pending.set(dep.id, dep);
+    }
+  };
+  visit(step.dependsOn);
+  return [...pending.values()];
+}
+
+function stepStateText(step) {
+  if (step.status === 'waiting') {
+    const blockers = waitingOn(step).map((s) => (s.part ? `${agentName(s)} (part ${s.key.split('_')[1]})` : agentName(s)));
+    return blockers.length ? `Waiting for ${blockers.join(' and ')}` : STATUS.waiting;
+  }
+  if (step.status === 'queued') return 'Queued (no free slot)';
+  if (step.status === 'running' && step.parts?.length && step.round === 0) return 'Integrating parts';
+  if (step.status === 'running' && step.startedAt) return `Working · ${elapsed(step.startedAt)}`;
+  if (step.status === 'awaiting_approval' && step.key === 'integration') return 'Ready to publish';
+  if (step.status === 'done' && step.verdict) return step.verdict === 'approved' ? 'Approved' : 'Rejected';
+  return STATUS[step.status];
+}
+
+const liveText = (step, withModel) =>
+  stepStateText(step) + (withModel && step.status === 'running' ? ` · ${step.model}` : '');
+
+// ── Office and characters ───────────────────────────────────────────────────
+// Pixel-art characters (pixel-agents): every agent has a desk in the office.
+
+/** A character's still portrait. */
 function avatar(id, size = 40) {
   const el = portrait(id, size);
   el.setAttribute('aria-hidden', 'true');
   return el;
 }
 
-const READERS = new Set(['priorizador', 'analista', 'arquitecto', 'disenador', 'revisor']);
-const recentResult = new Map(); // rol → { kind: 'done' | 'error', at }
+const recentResult = new Map(); // role → { kind: 'done' | 'error', at }
 const voiceState = { speaking: false, listening: false };
 
 function topStepOf(roleName) {
@@ -51,7 +120,7 @@ function topStepOf(roleName) {
     .sort((a, b) => LIVE.indexOf(a.status) - LIVE.indexOf(b.status))[0];
 }
 
-/** Qué hace cada agente en la oficina, a partir del estado del pool. */
+/** What each agent does in the office, from the pool's state. */
 function officeViewFor(roleName) {
   const profile = profileOf(roleName);
   const view = { character: profile.avatar, name: profile.name, mode: 'idle', bubble: null };
@@ -71,19 +140,19 @@ function officeViewFor(roleName) {
 }
 
 let office = null;
-function updateAvatarInputs() {
+function updateOffice() {
   if (!office) return;
   office.update(Object.fromEntries(state.roles.map((r) => [r.name, officeViewFor(r.name)])));
 }
 
-/** Descripción breve de lo que hace un agente, para la tarjeta flotante de la oficina. */
+/** A short description of what an agent is doing, for the office's floating card. */
 function agentSummary(roleName) {
   const role = state.roles.find((r) => r.name === roleName);
   const profile = profileOf(roleName);
-  let status = 'Libre';
+  let status = 'Free';
   let detail = '';
   if (roleName === 'director') {
-    status = voiceState.speaking ? 'Hablando' : voiceState.listening ? 'Escuchando' : state.directorBusy ? 'Respondiendo en el chat' : 'Libre';
+    status = voiceState.speaking ? 'Speaking' : voiceState.listening ? 'Listening' : state.directorBusy ? 'Replying in the chat' : 'Free';
   } else {
     const top = topStepOf(roleName);
     if (top) {
@@ -105,7 +174,7 @@ function showAgentTip(roleName, evt) {
     h('div', { class: 'tip-name' }, `${info.name} · ${info.role}`),
     h('div', { class: 'tip-status' }, info.status),
     info.detail ? h('div', { class: 'tip-detail' }, info.detail) : null,
-    h('div', { class: 'tip-hint' }, 'Clic para cambiar su personaje'),
+    h('div', { class: 'tip-hint' }, 'Click to change their character'),
   );
   const box = $('office').getBoundingClientRect();
   tip.style.left = `${Math.min(evt.clientX - box.left + 14, box.width - 240)}px`;
@@ -113,67 +182,7 @@ function showAgentTip(roleName, evt) {
   tip.hidden = false;
 }
 
-const profileOf = (role) => state.profiles[role] ?? { name: role, avatar: 'char_01', description: '' };
-const agentName = (step) => profileOf(step.role).name;
-
-const STATUS = {
-  waiting: 'Esperando',
-  queued: 'En cola',
-  running: 'Trabajando',
-  awaiting_approval: 'Espera tu aprobación',
-  done: 'Hecho',
-  failed: 'Falló',
-  skipped: 'Omitido',
-};
-const TASK_STATUS = {
-  active: 'En curso', done: 'Terminada', failed: 'Fallida', cancelled: 'Cancelada', interrupted: 'Interrumpida',
-};
-const RESUMABLE = ['failed', 'cancelled', 'interrupted'];
-// PARTES: las partes del desarrollo en paralelo, si el Arquitecto lo repartió.
-const GRAPH = [['triage'], ['spec'], ['diseno_tecnico', 'diseno_visual'], 'PARTES', ['desarrollo'], ['pruebas', 'revision']];
-const LIVE = ['running', 'awaiting_approval', 'waiting', 'queued'];
-
-const money = (n) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
-const baseName = (p) => p.split('/').filter(Boolean).pop() ?? p;
-
-function elapsed(from, to = Date.now()) {
-  const s = Math.max(0, Math.round((to - from) / 1000));
-  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
-}
-
-/** A quién espera un paso. Un paso omitido no desbloquea: se mira de qué dependía. */
-function waitingOn(step) {
-  const pending = new Map();
-  const visit = (ids) => {
-    for (const id of ids) {
-      const dep = state.steps.get(id);
-      if (!dep || dep.status === 'done') continue;
-      if (dep.status === 'skipped') visit(dep.dependsOn);
-      else pending.set(dep.id, dep);
-    }
-  };
-  visit(step.dependsOn);
-  return [...pending.values()];
-}
-
-function stepStateText(step) {
-  if (step.status === 'waiting') {
-    const blockers = waitingOn(step).map((s) => (s.part ? `${agentName(s)} (parte ${s.key.split('_')[1]})` : agentName(s)));
-    return blockers.length ? `Espera a ${blockers.join(' y ')}` : STATUS.waiting;
-  }
-  if (step.status === 'queued') return 'En cola (sin cupo)';
-  if (step.parts?.length && step.round === 0 && step.status !== 'done') {
-    if (step.status === 'running') return 'Integrando partes';
-  }
-  if (step.status === 'running' && step.startedAt) return `Trabajando · ${elapsed(step.startedAt)}`;
-  if (step.status === 'done' && step.verdict) return step.verdict === 'approved' ? 'Aprobado' : 'Rechazado';
-  return STATUS[step.status];
-}
-
-const liveText = (step, withModel) =>
-  stepStateText(step) + (withModel && step.status === 'running' ? ` · ${step.model}` : '');
-
-// ── Cabecera ────────────────────────────────────────────────────────────────
+// ── Header ──────────────────────────────────────────────────────────────────
 
 function renderMeters() {
   const steps = [...state.steps.values()];
@@ -182,21 +191,21 @@ function renderMeters() {
   const today = steps
     .filter((s) => (state.tasks.get(s.taskId)?.createdAt ?? 0) >= startOfDay)
     .reduce((sum, s) => sum + s.costUsd, 0);
-  const pct = (v) => (v == null ? '—' : `${Math.round(v * 100)} %`);
+  const pct = (v) => (v == null ? '—' : `${Math.round(v * 100)}%`);
   const meter = (label, value) => h('span', { class: 'meter' }, `${label} `, h('b', {}, value));
   $('meters').replaceChildren(...[
-    meter('Agentes activos', `${running} de ${state.maxConcurrency}`),
-    meter('Costo equivalente hoy', money(today)),
-    meter('Límite del plan, 5 h', pct(state.limits?.fiveHour)),
-    meter('7 días', pct(state.limits?.sevenDay)),
+    meter('Active agents', `${running} of ${state.maxConcurrency}`),
+    meter('Equivalent cost today', money(today)),
+    meter('Plan limit, 5h', pct(state.limits?.fiveHour)),
+    meter('7 days', pct(state.limits?.sevenDay)),
     state.clickUp?.enabled
-      ? h('span', { class: 'meter', title: state.clickUp.error || `Lista ${state.clickUp.listId}` }, 'ClickUp ',
-          h('b', { class: state.clickUp.error ? 'warn' : '' }, state.clickUp.error ? 'con error' : 'conectado'))
+      ? h('span', { class: 'meter', title: state.clickUp.error || `List ${state.clickUp.listId}` }, 'ClickUp ',
+          h('b', { class: state.clickUp.error ? 'warn' : '' }, state.clickUp.error ? 'error' : 'connected'))
       : null,
   ].filter(Boolean));
 }
 
-// ── Agentes ─────────────────────────────────────────────────────────────────
+// ── Agents ──────────────────────────────────────────────────────────────────
 
 function renderAgents() {
   const cards = state.roles.map((role) => {
@@ -210,20 +219,20 @@ function renderAgents() {
     return h('div', { class: `agent ${status ? `s-${status}` : ''}` },
       h('div', { class: 'agent-head' },
         h('button', {
-          class: 'avatar-button', type: 'button', title: `Cambiar nombre y avatar de ${profile.name}`,
-          'aria-label': `Editar a ${profile.name}`, onclick: () => openProfile(role.name),
+          class: 'avatar-button', type: 'button', title: `Change ${profile.name}'s name and character`,
+          'aria-label': `Edit ${profile.name}`, onclick: () => openProfile(role.name),
         }, avatar(profile.avatar, 34)),
         h('div', { class: 'agent-id' },
           h('div', { class: 'agent-name' }, profile.name),
           h('div', { class: 'agent-role' }, role.title)),
-        h('span', { class: 'badge' }, status ? STATUS[status] : 'Libre')),
+        h('span', { class: 'badge' }, status ? STATUS[status] : 'Free')),
       h('div', { class: 'agent-desc' }, profile.description),
       role.skills?.length || role.missingSkills?.length
-        ? h('div', { class: 'agent-skills', title: 'Skills del rol (se definen en roles/)' },
+        ? h('div', { class: 'agent-skills', title: 'Role skills (defined in roles/)' },
             (role.skills ?? []).map((s) => h('span', { class: 'chip' }, s)),
-            (role.missingSkills ?? []).map((s) => h('span', { class: 'chip missing', title: 'No instalada' }, s)))
+            (role.missingSkills ?? []).map((s) => h('span', { class: 'chip missing', title: 'Not installed' }, s)))
         : null,
-      isDirector && state.directorBusy ? h('div', { class: 'agent-line' }, 'Respondiendo en el chat') : null,
+      isDirector && state.directorBusy ? h('div', { class: 'agent-line' }, 'Replying in the chat') : null,
       live.map((step) => h('div', { class: 'agent-line' },
         h('div', { class: 'what' }, state.tasks.get(step.taskId).title),
         h('div', { 'data-live': step.id, 'data-model': '1' }, liveText(step, true)),
@@ -232,7 +241,7 @@ function renderAgents() {
   $('agents').replaceChildren(...cards);
 }
 
-// ── Tareas ──────────────────────────────────────────────────────────────────
+// ── Tasks ───────────────────────────────────────────────────────────────────
 
 function renderNode(step) {
   return h('button', {
@@ -247,7 +256,7 @@ function renderNode(step) {
     h('div', { class: 'node-state', 'data-live': step.id }, stepStateText(step)),
     step.status === 'skipped' ? null : h('div', { class: 'node-foot' },
       h('span', { class: 'chip' }, step.model),
-      step.round ? h('span', { class: 'chip' }, `vuelta ${step.round}`) : null,
+      step.round ? h('span', { class: 'chip' }, `round ${step.round}`) : null,
       step.costUsd ? h('span', { class: 'chip' }, money(step.costUsd)) : null));
 }
 
@@ -257,36 +266,41 @@ function renderTask(task) {
   const cost = steps.reduce((sum, s) => sum + s.costUsd, 0);
   const columns = [];
   for (const keys of GRAPH) {
-    const nodes = keys === 'PARTES'
+    const nodes = keys === 'PARTS'
       ? steps.filter((s) => s.part).sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }))
-      : keys.map((k) => byKey.get(k)).filter(Boolean);
+      : keys.map((k) => byKey.get(k)).filter((s) => s && s.status !== 'skipped');
     if (!nodes.length) continue;
     if (columns.length) columns.push(h('div', { class: 'arrow', 'aria-hidden': 'true' }, '→'));
     columns.push(h('div', { class: 'col' }, nodes.map(renderNode)));
   }
-  const meta = [`${baseName(task.repo)}`, `prioridad ${task.priority}`, `costo equivalente ${money(cost)}`];
-  if (task.branch) meta.push(`rama ${task.branch}`);
+  const skipped = steps.filter((s) => s.status === 'skipped').map(agentName);
+  const meta = [`${baseName(task.repo)}`, `priority ${task.priority}`, `equivalent cost ${money(cost)}`];
+  if (task.branch) meta.push(`branch ${task.branch}`);
   return h('article', { class: 'task' },
     h('div', { class: 'task-head' },
       h('div', {},
         h('div', { class: 'task-title' }, task.title),
         h('div', { class: 'task-meta' }, meta.join(' · '))),
       h('div', { class: 'task-actions' },
+        task.prUrl ? h('a', { class: 'chip', href: task.prUrl, target: '_blank', rel: 'noopener' }, 'Pull request') : null,
         task.source ? h('a', { class: 'chip', href: task.source.url, target: '_blank', rel: 'noopener' }, 'ClickUp') : null,
         task.status === 'active'
-          ? h('button', { class: 'danger small-btn', type: 'button', onclick: () => taskAction(task, 'cancel') }, 'Cancelar')
+          ? h('button', { class: 'danger small-btn', type: 'button', onclick: () => taskAction(task, 'cancel') }, 'Cancel')
           : null,
         RESUMABLE.includes(task.status)
-          ? h('button', { class: 'ghost small-btn', type: 'button', onclick: () => taskAction(task, 'resume') }, 'Reanudar')
+          ? h('button', { class: 'ghost small-btn', type: 'button', onclick: () => taskAction(task, 'resume') }, 'Resume')
           : null,
         h('span', { class: `badge s-${task.status}` }, TASK_STATUS[task.status]))),
-    task.status === 'done' ? h('div', { class: 'task-meta' }, `Cambios sin confirmar en ${task.workdir}`) : null,
+    task.status === 'done' && !task.prUrl
+      ? h('div', { class: 'task-meta' }, task.branch ? `Changes on branch ${task.branch}, in ${task.workdir}` : `Changes in ${task.workdir}`)
+      : null,
     task.error ? h('div', { class: 'task-error' }, task.error) : null,
-    h('div', { class: 'graph' }, columns));
+    h('div', { class: 'graph' }, columns),
+    skipped.length ? h('div', { class: 'task-meta skipped' }, `Not needed for this task: ${skipped.join(', ')}`) : null);
 }
 
 async function taskAction(task, action) {
-  if (action === 'cancel' && !confirm(`¿Cancelar "${task.title}"? Los agentes que estén trabajando se detendrán.`)) return;
+  if (action === 'cancel' && !confirm(`Cancel "${task.title}"? Agents still working will stop.`)) return;
   try {
     await post(`/api/tasks/${encodeURIComponent(task.id)}/${action}`, {});
   } catch (err) {
@@ -297,7 +311,7 @@ async function taskAction(task, action) {
 function renderTasks() {
   const tasks = [...state.tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
   $('tasks').replaceChildren(
-    ...(tasks.length ? tasks.map(renderTask) : [h('div', { class: 'empty' }, 'Aún no hay tareas. Pídele una al Director.')]),
+    ...(tasks.length ? tasks.map(renderTask) : [h('div', { class: 'empty' }, 'No tasks yet. Ask the Director for one.')]),
   );
 }
 
@@ -307,7 +321,7 @@ function renderBoard() {
   renderTasks();
 }
 
-// ── Detalle de un paso ──────────────────────────────────────────────────────
+// ── Step detail ─────────────────────────────────────────────────────────────
 
 function openDetail(stepId) {
   openStepId = stepId;
@@ -322,31 +336,46 @@ function renderDetail() {
   const body = [
     h('div', { class: 'detail-head' },
       h('h3', {}, `${agentName(step)} · ${step.title}`),
-      h('button', { class: 'ghost', type: 'button', onclick: () => $('detail').close() }, 'Cerrar')),
+      h('button', { class: 'ghost', type: 'button', onclick: () => $('detail').close() }, 'Close')),
     h('div', { class: 'detail-meta' }, `${task.title}`),
     h('div', { class: 'detail-meta' },
-      `${stepStateText(step)} · modelo ${step.modelReason} · esfuerzo ${step.effort} · costo equivalente ${money(step.costUsd)}`),
+      `${stepStateText(step)} · model ${step.modelReason} · effort ${step.effort} · equivalent cost ${money(step.costUsd)}`),
     step.error ? h('div', { class: 'task-error' }, step.error) : null,
-    h('div', { class: 'output' }, step.output || (step.status === 'running' ? step.lastActivity || 'Trabajando…' : 'Sin resultado todavía.')),
+    h('div', { class: 'output' }, step.output || (step.status === 'running' ? step.lastActivity || 'Working…' : 'No result yet.')),
   ];
   if (step.status === 'awaiting_approval') {
-    const feedback = h('textarea', { rows: 2, placeholder: 'Si lo rechazas, explica qué debe cambiar' });
-    const act = async (action) => {
-      await post(`/api/steps/${encodeURIComponent(step.id)}/${action}`, { feedback: feedback.value });
-      $('detail').close();
+    const publishing = step.key === 'integration';
+    const feedback = h('textarea', {
+      rows: 2,
+      placeholder: publishing ? 'If something must change before publishing, explain it here' : 'If you reject it, explain what must change',
+    });
+    const act = async (action, button) => {
+      button.disabled = true;
+      try {
+        await post(`/api/steps/${encodeURIComponent(step.id)}/${action}`, { feedback: feedback.value });
+        $('detail').close();
+      } catch (err) {
+        alert(err.message);
+        button.disabled = false;
+      }
     };
     body.push(h('div', { class: 'approval' },
+      publishing
+        ? h('div', { class: 'detail-meta' }, `Approving pushes branch ${task.branch} and opens a pull request against ${task.baseBranch ?? 'the base branch'}.`)
+        : null,
       feedback,
       h('div', { class: 'approval-buttons' },
-        h('button', { class: 'danger', type: 'button', onclick: () => act('reject') }, 'Rechazar y rehacer'),
-        h('button', { type: 'button', onclick: () => act('approve') }, 'Aprobar'))));
+        h('button', { class: 'danger', type: 'button', onclick: (e) => act('reject', e.currentTarget) },
+          publishing ? 'Request changes' : 'Reject and redo'),
+        h('button', { type: 'button', onclick: (e) => act('approve', e.currentTarget) },
+          publishing ? 'Push and open pull request' : 'Approve'))));
   }
   $('detail-body').replaceChildren(...body.filter(Boolean));
 }
 
 $('detail').addEventListener('close', () => { openStepId = null; });
 
-// ── Editor de un agente ─────────────────────────────────────────────────────
+// ── Agent editor ────────────────────────────────────────────────────────────
 
 function openProfile(roleName) {
   const role = state.roles.find((r) => r.name === roleName);
@@ -355,7 +384,7 @@ function openProfile(roleName) {
 
   const name = h('input', { type: 'text', maxlength: 40, value: profile.name, required: true, id: 'profile-name' });
   const description = h('textarea', { rows: 2, maxlength: 240, id: 'profile-desc' }, profile.description);
-  const grid = h('div', { class: 'avatar-grid', role: 'radiogroup', 'aria-label': 'Personaje' }, h('div', { class: 'empty' }, 'Cargando personajes…'));
+  const grid = h('div', { class: 'avatar-grid', role: 'radiogroup', 'aria-label': 'Character' }, h('div', { class: 'empty' }, 'Loading characters…'));
   let options = [];
   const drawGrid = () => grid.replaceChildren(...options.map((opt) => h('button', {
     class: `avatar-option${opt.id === chosen ? ' selected' : ''}`, type: 'button', role: 'radio',
@@ -363,7 +392,7 @@ function openProfile(roleName) {
     onclick: () => { chosen = opt.id; drawGrid(); },
   }, portrait(opt.id, 36, true), h('span', { class: 'avatar-name' }, opt.name))));
   characterList().then((ids) => {
-    options = ids.map((id, i) => ({ id, name: `Personaje ${i + 1}` }));
+    options = ids.map((id, i) => ({ id, name: `Character ${i + 1}` }));
     drawGrid();
   });
 
@@ -380,16 +409,16 @@ function openProfile(roleName) {
     },
   },
     h('div', { class: 'detail-head' },
-      h('h3', {}, `Editar a ${profile.name}`),
-      h('button', { class: 'ghost', type: 'button', onclick: () => $('profile').close() }, 'Cerrar')),
-    h('div', { class: 'detail-meta' }, `Rol: ${role.title}. Estos cambios son solo de presentación; no alteran las instrucciones del agente.`),
-    h('label', { for: 'profile-name' }, 'Nombre'), name,
-    h('label', { for: 'profile-desc' }, 'Descripción del rol'), description,
+      h('h3', {}, `Edit ${profile.name}`),
+      h('button', { class: 'ghost', type: 'button', onclick: () => $('profile').close() }, 'Close')),
+    h('div', { class: 'detail-meta' }, `Role: ${role.title}. These changes are cosmetic; they do not change the agent's instructions.`),
+    h('label', { for: 'profile-name' }, 'Name'), name,
+    h('label', { for: 'profile-desc' }, 'Role description'), description,
     h('div', { class: 'avatar-label' },
-      h('span', {}, 'Personaje'),
-      h('span', { class: 'hint' }, 'Arte de pixel-agents · genera más con scripts/build-pixel-assets.mjs')),
+      h('span', {}, 'Character'),
+      h('span', { class: 'hint' }, 'Art from pixel-agents · generate more with scripts/build-pixel-assets.mjs')),
     grid,
-    h('div', { class: 'approval-buttons' }, h('button', { type: 'submit' }, 'Guardar')));
+    h('div', { class: 'approval-buttons' }, h('button', { type: 'submit' }, 'Save')));
   $('profile-body').replaceChildren(form);
   if (!$('profile').open) $('profile').showModal();
 }
@@ -403,7 +432,7 @@ function renderChat() {
       ? state.chat.map((m) => m.from === 'director'
           ? h('div', { class: 'msg-row' }, avatar(profileOf('director').avatar, 26), h('div', { class: 'msg director' }, m.text))
           : h('div', { class: 'msg user' }, m.text))
-      : [h('div', { class: 'empty' }, 'Elige un proyecto y cuéntale al Director qué necesitas.')]),
+      : [h('div', { class: 'empty' }, 'Pick a project and tell the Director what you need.')]),
   );
   box.scrollTop = box.scrollHeight;
   $('typing').hidden = !state.directorBusy;
@@ -419,18 +448,18 @@ function renderProjects() {
   const select = $('project');
   const current = select.value || savedProject();
   select.replaceChildren(
-    h('option', { value: '' }, state.projects.length ? 'Sin proyecto' : 'Añade un proyecto'),
+    h('option', { value: '' }, state.projects.length ? 'No project' : 'Add a project'),
     ...state.projects.map((p) => h('option', { value: p, title: p }, baseName(p))),
   );
   if (state.projects.includes(current)) select.value = current;
 }
 
 $('project').addEventListener('change', (e) => {
-  try { localStorage.setItem('project', e.target.value); } catch { /* sin almacenamiento */ }
+  try { localStorage.setItem('project', e.target.value); } catch { /* no storage */ }
 });
 
 $('add-project').addEventListener('click', async () => {
-  const path = prompt('Ruta completa del repositorio local (debe tener al menos un commit):');
+  const path = prompt('Full path of the local repository (it needs at least one commit):');
   if (!path) return;
   try {
     const { path: added } = await post('/api/projects', { path });
@@ -464,81 +493,83 @@ $('input').addEventListener('keydown', (e) => {
   }
 });
 
-// ── Voz ─────────────────────────────────────────────────────────────────────
-// Dictado y lectura en voz alta con las funciones de voz del propio navegador.
+// ── Voice ───────────────────────────────────────────────────────────────────
+// Dictation and read-aloud with the browser's own speech features. Dictation
+// uses the browser's language; replies are read with an English voice, since
+// the Director answers in English.
 
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const canSpeak = 'speechSynthesis' in window;
-const voiceLang = (navigator.languages || []).find((l) => l.toLowerCase().startsWith('es')) || 'es-ES';
+const dictationLang = navigator.language || 'en-US';
 const HINT = $('hint').textContent;
 let recognition = null;
 let speakReplies = false;
-try { speakReplies = localStorage.getItem('speak') === '1'; } catch { /* sin almacenamiento */ }
+try { speakReplies = localStorage.getItem('speak') === '1'; } catch { /* no storage */ }
 
-/** Lee un texto en voz alta, si las respuestas habladas están activadas. */
+/** Reads a text aloud, when spoken replies are on. */
 function speak(text) {
   if (!speakReplies || !canSpeak || !text) return;
   const clean = text.replace(/[`*_#>]/g, '').replace(/\s+/g, ' ').trim();
   const utterance = new SpeechSynthesisUtterance(clean);
-  utterance.lang = voiceLang;
-  utterance.onstart = () => startSpeakingAvatar();
-  utterance.onend = utterance.onerror = () => stopSpeakingAvatar();
-  const voice = speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith('es'));
+  utterance.lang = 'en-US';
+  utterance.onstart = () => startSpeaking();
+  utterance.onend = utterance.onerror = () => stopSpeaking();
+  const voice = speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith('en'));
   if (voice) utterance.voice = voice;
   speechSynthesis.speak(utterance);
 }
 
-// Mientras habla, el personaje del Director lo muestra en la oficina.
-function startSpeakingAvatar() {
+// While it speaks, the Director's character shows it in the office.
+function startSpeaking() {
   voiceState.speaking = true;
-  updateAvatarInputs();
+  updateOffice();
 }
-function stopSpeakingAvatar() {
+function stopSpeaking() {
   if (canSpeak && speechSynthesis.speaking) return;
   voiceState.speaking = false;
-  updateAvatarInputs();
+  updateOffice();
 }
 
 function renderSpeakToggle() {
   const button = $('speak-toggle');
-  button.textContent = `Voz: ${speakReplies ? 'sí' : 'no'}`;
+  button.textContent = `Voice: ${speakReplies ? 'on' : 'off'}`;
   button.setAttribute('aria-pressed', String(speakReplies));
   button.title = canSpeak
-    ? 'Leer en voz alta las respuestas del Director y los avisos del equipo'
-    : 'Este navegador no puede leer en voz alta';
+    ? "Read the Director's replies and the team's alerts aloud"
+    : 'This browser cannot read aloud';
   button.disabled = !canSpeak;
 }
 
 $('speak-toggle').addEventListener('click', () => {
   speakReplies = !speakReplies;
-  try { localStorage.setItem('speak', speakReplies ? '1' : '0'); } catch { /* sin almacenamiento */ }
+  try { localStorage.setItem('speak', speakReplies ? '1' : '0'); } catch { /* no storage */ }
   if (!speakReplies && canSpeak) {
     speechSynthesis.cancel();
-    stopSpeakingAvatar();
+    stopSpeaking();
   }
   renderSpeakToggle();
-  if (speakReplies) speak('Voz activada.');
+  if (speakReplies) speak('Voice on.');
 });
 
 function setListening(on, message) {
   voiceState.listening = on;
-  updateAvatarInputs();
+  updateOffice();
   const mic = $('mic');
   mic.classList.toggle('listening', on);
   mic.setAttribute('aria-pressed', String(on));
-  mic.textContent = on ? 'Escuchando…' : 'Hablar';
-  $('hint').textContent = message || (on ? 'Habla ahora. Se envía al terminar; pulsa de nuevo para cancelar.' : HINT);
+  mic.textContent = on ? 'Listening…' : 'Speak';
+  $('hint').textContent = message || (on ? 'Speak now. It sends when you stop; press again to cancel.' : HINT);
 }
 
 const MIC_ERRORS = {
-  'not-allowed': 'Permite el uso del micrófono a esta página para poder dictar.',
-  'service-not-allowed': 'El navegador tiene bloqueado el dictado por voz.',
-  'no-speech': 'No te oí. Pulsa Hablar e inténtalo de nuevo.',
-  'audio-capture': 'No encuentro ningún micrófono.',
-  network: 'El dictado necesita conexión a internet en este navegador.',
+  'not-allowed': 'Allow this page to use the microphone to dictate.',
+  'service-not-allowed': 'The browser has speech dictation blocked.',
+  'no-speech': "I didn't hear you. Press Speak and try again.",
+  'audio-capture': 'No microphone found.',
+  network: 'Dictation needs an internet connection in this browser.',
 };
 
-/** Empieza a escuchar; al terminar de hablar, el texto se envía al Director. */
+/** Starts listening; when you stop speaking, the text is sent to the Director. */
 function toggleMic() {
   if (!Recognition) return;
   if (recognition) {
@@ -551,7 +582,7 @@ function toggleMic() {
   let finalText = '';
   let failure = '';
   recognition = new Recognition();
-  recognition.lang = voiceLang;
+  recognition.lang = dictationLang;
   recognition.interimResults = true;
   recognition.continuous = false;
   recognition.onresult = (e) => {
@@ -564,7 +595,7 @@ function toggleMic() {
     input.value = [before, (finalText + interim).trim()].filter(Boolean).join(' ');
   };
   recognition.onerror = (e) => {
-    if (e.error !== 'aborted') failure = MIC_ERRORS[e.error] || `No pude dictar (${e.error}).`;
+    if (e.error !== 'aborted') failure = MIC_ERRORS[e.error] || `Dictation failed (${e.error}).`;
   };
   recognition.onend = () => {
     recognition = null;
@@ -585,27 +616,29 @@ document.addEventListener('keydown', (e) => {
 
 if (!Recognition) {
   $('mic').disabled = true;
-  $('mic').title = 'Este navegador no admite dictado por voz. Usa Chrome, Edge o Safari.';
-  $('hint').textContent = 'Enter envía · Mayús+Enter salto de línea';
+  $('mic').title = 'This browser does not support dictation. Use Chrome, Edge or Safari.';
+  $('hint').textContent = 'Enter sends · Shift+Enter new line';
 } else {
-  $('mic').title = 'Dictar un mensaje (Alt+M)';
+  $('mic').title = 'Dictate a message (Alt+M)';
 }
 renderSpeakToggle();
 
-/** Avisos hablados de lo que necesita tu atención. */
+/** Spoken alerts for what needs your attention. */
 function announceStep(step, before) {
   if (step.status === 'awaiting_approval' && before !== 'awaiting_approval') {
-    speak(`${agentName(step)} espera tu aprobación.`);
+    speak(step.key === 'integration'
+      ? `${agentName(step)} has a pull request ready for your approval.`
+      : `${agentName(step)} is waiting for your approval.`);
   }
 }
 
 function announceTask(task, before) {
   if (before !== 'active' || task.status === 'active') return;
   if (task.status === 'cancelled' || task.status === 'interrupted') return;
-  speak(task.status === 'done' ? `Tarea terminada: ${task.title}` : `La tarea falló: ${task.title}`);
+  speak(task.status === 'done' ? `Task done: ${task.title}` : `Task failed: ${task.title}`);
 }
 
-// ── Servidor ────────────────────────────────────────────────────────────────
+// ── Server ──────────────────────────────────────────────────────────────────
 
 async function post(url, body) {
   const res = await fetch(url, {
@@ -627,9 +660,8 @@ async function loadState() {
     roles: data.roles, profiles: data.profiles, chat: data.chat, projects: data.projects,
     limits: data.limits, maxConcurrency: data.maxConcurrency, directorBusy: data.directorBusy,
   });
-  // El Director primero; el resto, en el orden del flujo.
-  const order = ['director', 'priorizador', 'analista', 'arquitecto', 'disenador', 'desarrollador', 'tester', 'revisor'];
-  state.roles.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  const rank = (name) => (ROLE_ORDER.includes(name) ? ROLE_ORDER.indexOf(name) : ROLE_ORDER.length);
+  state.roles.sort((a, b) => rank(a.name) - rank(b.name));
   renderProjects();
   renderChat();
   renderBoard();
@@ -639,7 +671,7 @@ async function loadState() {
       onAgentHover: (role, evt) => showAgentTip(role, evt),
     });
   }
-  updateAvatarInputs();
+  updateOffice();
 }
 
 function connect() {
@@ -660,7 +692,7 @@ function connect() {
       } else if (before === 'running' && ev.step.status === 'failed') {
         recentResult.set(ev.step.role, { kind: 'error', at: Date.now() });
       }
-      if (ev.step.id === openStepId && before !== ev.step.status) renderDetail();
+      if (ev.step.id === openStepId) renderDetail();
       renderBoard();
     } else if (ev.type === 'task') {
       const before = state.tasks.get(ev.task.id)?.status;
@@ -679,7 +711,7 @@ function connect() {
       renderChat();
     } else if (ev.type === 'director') {
       state.directorBusy = ev.busy;
-      updateAvatarInputs();
+      updateOffice();
       renderChat();
       renderAgents();
     } else if (ev.type === 'limits') {
@@ -689,7 +721,7 @@ function connect() {
       state.profiles = ev.profiles;
       renderChat();
       renderBoard();
-      updateAvatarInputs();
+      updateOffice();
     } else if (ev.type === 'projects') {
       state.projects = ev.projects;
       renderProjects();
@@ -697,9 +729,9 @@ function connect() {
   };
 }
 
-// Refresca los cronómetros sin redibujar el tablero, para no interrumpir clics ni foco.
+// Refresh the timers without redrawing the board, so clicks and focus are not interrupted.
 setInterval(() => {
-  updateAvatarInputs();
+  updateOffice();
   for (const el of document.querySelectorAll('[data-live]')) {
     const step = state.steps.get(el.dataset.live);
     if (step?.status === 'running') el.textContent = liveText(step, el.dataset.model === '1');

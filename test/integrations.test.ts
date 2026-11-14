@@ -6,27 +6,25 @@ import { test } from 'node:test';
 import { ClickUpSync, clickUpConfigFromEnv } from '../src/clickup.ts';
 import { stepId } from '../src/pipeline.ts';
 import { createPool } from '../src/pool.ts';
+import { parseRole } from '../src/roles.ts';
 import { buildRolePlugin, findSkill } from '../src/skills.ts';
-import type { StepResult } from '../src/types.ts';
+import { hasBlockedPathSegment } from '../src/workspace.ts';
+import { APPROVED, ok, ROOT, sleep } from './helpers.ts';
 
-const ROOT = join(import.meta.dirname, '..');
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const ok = (output: string): StepResult => ({ ok: true, output, costUsd: 0.01, inputTokens: 1, outputTokens: 1 });
-
-test('ClickUp: configuración solo si están las tres variables obligatorias', () => {
+test('ClickUp: configured only when the three required variables are set', () => {
   assert.equal(clickUpConfigFromEnv({ CLICKUP_TOKEN: 'x', CLICKUP_LIST_ID: '1' }), null);
   const cfg = clickUpConfigFromEnv({ CLICKUP_TOKEN: 'x', CLICKUP_LIST_ID: '1', CLICKUP_REPO: '/r', CLICKUP_INTERVAL: '5' })!;
-  assert.equal(cfg.tag, 'agentes');
-  assert.equal(cfg.intervalMs, 15_000, 'mínimo 15 s para no saturar la API');
+  assert.equal(cfg.tag, 'agents');
+  assert.equal(cfg.intervalMs, 15_000, 'at least 15 s so the API is not flooded');
 });
 
-test('ClickUp: importa tareas etiquetadas una sola vez y comenta y cambia el estado al terminar', async () => {
+test('ClickUp: imports tagged tasks once, then comments and changes the status when they finish', async () => {
   const calls: { method: string; url: string; body: any }[] = [];
   const fakeFetch = (async (url: string, init: RequestInit) => {
     calls.push({ method: String(init.method), url, body: init.body ? JSON.parse(String(init.body)) : null });
     assert.equal((init.headers as Record<string, string>).Authorization, 'tok');
     const body = String(url).includes('/list/')
-      ? { tasks: [{ id: 'cu1', name: 'Añadir login', text_content: 'Con Google', url: 'https://app.clickup.com/t/cu1' }] }
+      ? { tasks: [{ id: 'cu1', name: 'Add login', text_content: 'With Google', url: 'https://app.clickup.com/t/cu1' }] }
       : {};
     return new Response(JSON.stringify(body), { status: 200 });
   }) as unknown as typeof fetch;
@@ -35,45 +33,45 @@ test('ClickUp: importa tareas etiquetadas una sola vez y comenta y cambia el est
     root: ROOT,
     dbFile: ':memory:',
     run: async (step) => {
-      if (step.key === 'triage') return ok('{"pasos":{"diseno_tecnico":{"necesario":false},"diseno_visual":{"necesario":false}}}');
-      if (step.key === 'pruebas' || step.key === 'revision') return ok('VEREDICTO: APROBADO');
+      if (step.key === 'triage') return ok('{"steps":{"tech_design":{"needed":false},"visual_design":{"needed":false}}}');
+      if (step.key === 'tests' || step.key === 'review') return ok(APPROVED);
       return ok('x');
     },
   });
-  // Repositorio "en sitio" para no crear copias de git en la prueba.
+  // In place, so the test creates no git copies.
   const origCreate = pool.createTask.bind(pool);
   pool.createTask = (input) => origCreate({ ...input, inPlace: true });
 
   const sync = new ClickUpSync(
-    { token: 'tok', listId: 'L1', repo: '/tmp', tag: 'agentes', doneStatus: 'review', intervalMs: 60_000 },
+    { token: 'tok', listId: 'L1', repo: '/tmp', tag: 'agents', doneStatus: 'review', intervalMs: 60_000 },
     pool,
     fakeFetch,
   );
   sync.start();
   await sleep(20);
-  assert.equal(await sync.sync(), 0, 'la segunda revisión no la importa de nuevo');
+  assert.equal(await sync.sync(), 0, 'the second check does not import it again');
   sync.stop();
 
   const task = [...pool.scheduler.tasks.values()][0]!;
-  assert.equal(task.prompt, 'Añadir login\n\nCon Google');
+  assert.equal(task.prompt, 'Add login\n\nWith Google');
   assert.deepEqual(task.source, { kind: 'clickup', id: 'cu1', url: 'https://app.clickup.com/t/cu1' });
-  assert.match(calls[0]!.url, /\/list\/L1\/task\?.*tags%5B%5D=agentes/);
+  assert.match(calls[0]!.url, /\/list\/L1\/task\?.*tags%5B%5D=agents/);
 
   await pool.scheduler.whenFinished(task.id);
   await sleep(20);
   const comments = calls.filter((c) => c.url.endsWith('/task/cu1/comment')).map((c) => c.body.comment_text);
-  assert.match(comments[0]!, /Recibida por el pool/);
-  assert.match(comments.at(-1)!, /Terminada/);
+  assert.match(comments[0]!, /Picked up by the agent pool/);
+  assert.match(comments.at(-1)!, /Done/);
   assert.deepEqual(calls.find((c) => c.method === 'PUT')?.body, { status: 'review' });
   assert.equal(sync.status.imported, 1);
   assert.equal(sync.status.error, null);
 });
 
-test('ClickUp: un error de la API queda en el estado sin tumbar el pool', async () => {
+test('ClickUp: an API error is kept in the status without breaking the pool', async () => {
   const pool = createPool({ root: ROOT, dbFile: ':memory:', run: async () => ok('x') });
-  const failing = (async () => new Response('no autorizado', { status: 401 })) as unknown as typeof fetch;
+  const failing = (async () => new Response('unauthorized', { status: 401 })) as unknown as typeof fetch;
   const sync = new ClickUpSync(
-    { token: 'mal', listId: 'L1', repo: '/tmp', tag: 'agentes', doneStatus: null, intervalMs: 60_000 },
+    { token: 'bad', listId: 'L1', repo: '/tmp', tag: 'agents', doneStatus: null, intervalMs: 60_000 },
     pool,
     failing,
   );
@@ -81,7 +79,7 @@ test('ClickUp: un error de la API queda en el estado sin tumbar el pool', async 
   assert.match(sync.status.error!, /401/);
 });
 
-test('skills por rol: se enlazan las instaladas y se informan las que faltan', () => {
+test('skills per role: installed ones are linked and missing ones reported', () => {
   const claude = mkdtempSync(join(tmpdir(), 'claude-'));
   const skillDir = join(claude, 'plugins', 'cache', 'mkt', 'superpowers', '1.0.0', 'skills', 'tdd');
   mkdirSync(skillDir, { recursive: true });
@@ -90,15 +88,29 @@ test('skills por rol: se enlazan las instaladas y se informan las que faltan', (
   writeFileSync(join(claude, 'skills', 'local', 'SKILL.md'), '---\nname: local\n---\n');
 
   assert.equal(findSkill('superpowers:tdd', claude), skillDir);
-  assert.equal(findSkill('superpowers:nada', claude), null);
-  const plugin = buildRolePlugin(join(claude, 'out'), 'tester', ['superpowers:tdd', 'local', 'otro:x'], claude);
+  assert.equal(findSkill('superpowers:none', claude), null);
+  const plugin = buildRolePlugin(join(claude, 'out'), 'tester', ['superpowers:tdd', 'local', 'other:x'], claude);
   assert.deepEqual(plugin.available, ['pool-tester:tdd', 'pool-tester:local']);
-  assert.deepEqual(plugin.missing, ['otro:x']);
+  assert.deepEqual(plugin.missing, ['other:x']);
   assert.ok(plugin.dir);
-  assert.equal(buildRolePlugin(join(claude, 'out'), 'vacio', ['otro:x'], claude).dir, null);
+  assert.equal(buildRolePlugin(join(claude, 'out'), 'empty', ['other:x'], claude).dir, null);
 });
 
-test('el paso de desarrollo con partes se ve como integración en el estado del Director', async () => {
+test('roles: the research preset can use the web; read-only and full roles cannot', () => {
+  const role = (tools: string) => parseRole(`---\nname: r\ntitle: R\ntools: ${tools}\nmodel: haiku\neffort: low\n---\nbody`);
+  assert.ok(role('research').allowedTools.includes('WebSearch'));
+  assert.ok(role('readonly').disallowedTools.includes('WebFetch'));
+  assert.ok(role('full').disallowedTools.includes('WebSearch'));
+  assert.throws(() => role('everything'), /tools must be one of/);
+});
+
+test('detects paths where Claude Code blocks editing', () => {
+  assert.equal(hasBlockedPathSegment('/Users/ana./project'), true);
+  assert.equal(hasBlockedPathSegment('/Users/ana /project'), true);
+  assert.equal(hasBlockedPathSegment('/Users/ana/project.v2/src'), false);
+});
+
+test('cancelling a task with an agent that never answers', async () => {
   const pool = createPool({ root: ROOT, dbFile: ':memory:', run: () => new Promise(() => {}) });
   const task = pool.createTask({ repo: '/tmp', prompt: 'x', inPlace: true });
   pool.cancelTask(task.id);

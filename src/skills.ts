@@ -3,15 +3,15 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * Los agentes se lanzan sin los plugins globales del usuario (para que un
- * plugin instalado para uso personal no cambie su comportamiento ni su costo).
- * Las skills que un rol declara en `skills:` se le dan en un plugin propio,
- * hecho de enlaces a las skills instaladas.
+ * Agents start without the user's global plugins (so a plugin installed for
+ * personal use does not change their behavior or cost). The skills a role
+ * declares under `skills:` are given to it in a plugin of its own, made of
+ * links to the installed skills.
  */
 
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
 
-/** Busca la carpeta de una skill: `plugin:skill` en la caché de plugins, o `skill` en ~/.claude/skills. */
+/** Finds a skill folder: `plugin:skill` in the plugin cache, or `skill` in ~/.claude/skills. */
 export function findSkill(name: string, claudeDir = CLAUDE_DIR): string | null {
   const [plugin, skill] = name.includes(':') ? name.split(':', 2) : [null, name];
   if (!plugin) {
@@ -34,15 +34,15 @@ export function findSkill(name: string, claudeDir = CLAUDE_DIR): string | null {
 }
 
 export interface RolePlugin {
-  /** Carpeta del plugin, para --plugin-dir; null si el rol no tiene skills disponibles. */
+  /** Plugin folder, for --plugin-dir; null when none of the role's skills is installed. */
   dir: string | null;
-  /** Nombres con los que el agente ve las skills (pool-<rol>:<skill>). */
+  /** The names the agent sees the skills under (pool-<role>:<skill>). */
   available: string[];
-  /** Skills declaradas que no están instaladas. */
+  /** Declared skills that are not installed. */
   missing: string[];
 }
 
-/** Crea (o rehace) el plugin con las skills de un rol. */
+/** Builds (or rebuilds) the plugin with a role's skills. */
 export function buildRolePlugin(baseDir: string, role: string, skills: string[], claudeDir = CLAUDE_DIR): RolePlugin {
   const dir = join(baseDir, `pool-${role}`);
   const tmp = `${dir}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
@@ -57,7 +57,7 @@ export function buildRolePlugin(baseDir: string, role: string, skills: string[],
   mkdirSync(join(tmp, 'skills'), { recursive: true });
   writeFileSync(
     join(tmp, '.claude-plugin', 'plugin.json'),
-    JSON.stringify({ name: `pool-${role}`, version: '0.0.0', description: `Skills del rol ${role} en el pool de agentes` }, null, 2),
+    JSON.stringify({ name: `pool-${role}`, version: '0.0.0', description: `Skills of the ${role} role in the agent pool` }, null, 2),
   );
   for (const { name, path } of found) {
     if (!path) {
@@ -72,7 +72,7 @@ export function buildRolePlugin(baseDir: string, role: string, skills: string[],
   try {
     renameSync(tmp, dir);
   } catch {
-    // Otro proceso lo montó a la vez con el mismo contenido: se usa el suyo.
+    // Another process built it at the same time with the same content: use theirs.
     rmSync(tmp, { recursive: true, force: true });
   }
   return { dir, available, missing };

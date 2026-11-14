@@ -2,7 +2,14 @@ import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { openStore, type AgentProfile, type Store } from './db.ts';
-import { annotateStep, buildPrompt, buildSteps, makeStepHook, resumeTask } from './pipeline.ts';
+import {
+  annotateStep,
+  buildPrompt,
+  buildSteps,
+  makeStepHook,
+  parsePullRequest,
+  resumeTask,
+} from './pipeline.ts';
 import { loadRoles, type Role } from './roles.ts';
 import { runClaude, type PlanLimits, type RunClaudeOptions } from './runner.ts';
 import { Scheduler } from './scheduler.ts';
@@ -10,34 +17,39 @@ import { buildRolePlugin } from './skills.ts';
 import type { RunContext, RunFn, Step, StepResult, Task, TaskSource } from './types.ts';
 import {
   assertGitRepo,
+  commitsAhead,
   createPartWorktree,
   createWorktree,
   defaultWorktreesDir,
   dropPartWorktree,
   hasBlockedPathSegment,
   integrateParts,
+  publishBranch,
 } from './workspace.ts';
 
 export type AgentFn = (opts: RunClaudeOptions) => Promise<StepResult>;
+export type PublishFn = (task: Task, title: string, body: string) => string;
 
 export interface PoolOptions {
-  /** Carpeta del proyecto agents-pool (donde están roles/ y data/). */
+  /** The agents-pool project folder (where roles/ and data/ live). */
   root: string;
   maxConcurrency?: number;
   maxRounds?: number;
   dbFile?: string;
-  /** Sustituye todo lo que hace un paso (para pruebas del flujo). */
+  /** Replaces everything a step does (for flow tests). */
   run?: RunFn;
-  /** Sustituye solo el lanzamiento del agente; la integración de partes sigue siendo real (para pruebas). */
+  /** Replaces only how an agent is launched; part integration stays real (for tests). */
   agent?: AgentFn;
+  /** Replaces publishing the branch and opening the pull request (for tests). */
+  publish?: PublishFn;
 }
 
 export interface NewTask {
   repo: string;
   prompt: string;
-  /** Pasos que esperan aprobación del usuario, p. ej. ['spec']. */
+  /** Steps that wait for the user's approval, e.g. ['spec']. */
   gates?: string[];
-  /** Trabajar directamente en el repo en vez de en una copia aislada. */
+  /** Work directly in the repository instead of an isolated copy. */
   inPlace?: boolean;
   source?: TaskSource;
 }
@@ -46,42 +58,56 @@ export interface Pool {
   scheduler: Scheduler;
   roles: Map<string, Role>;
   store: Store;
-  /** Emite 'limits' cuando Claude Code informa del uso del plan. */
+  /** Emits 'limits' when Claude Code reports the plan usage. */
   events: EventEmitter;
   limits: PlanLimits | null;
   maxConcurrency: number;
   createTask(input: NewTask): Task;
   cancelTask(taskId: string): void;
-  /** Reanuda una tarea cancelada, fallida o interrumpida, conservando lo ya hecho. */
+  /** Resumes a cancelled, failed or interrupted task, keeping the finished work. */
   resumeTask(taskId: string): void;
-  /** Nombre, avatar y descripción de cada agente: lo guardado por el usuario o el valor por defecto. */
+  /**
+   * Approves a step waiting for approval. For the integration step this is the
+   * moment the branch is pushed and the pull request opened.
+   */
+  approveStep(stepId: string): void;
+  rejectStep(stepId: string, feedback: string): void;
+  /** Each agent's name, character and description: what the user saved, or the default. */
   profiles(): Record<string, AgentProfile>;
 }
 
 const DEFAULT_NAMES: Record<string, string> = {
   director: 'Dana',
-  priorizador: 'Pablo',
-  analista: 'Ana',
-  arquitecto: 'Ariel',
-  disenador: 'Dalia',
-  desarrollador: 'Darío',
-  tester: 'Tere',
-  revisor: 'Rita',
+  prioritizer: 'Pablo',
+  analyst: 'Ana',
+  researcher: 'Remy',
+  architect: 'Ariel',
+  designer: 'Dalia',
+  developer: 'Dario',
+  tester: 'Tess',
+  reviewer: 'Rita',
+  security: 'Sam',
+  documenter: 'Dora',
+  integrator: 'Iris',
 };
 
-/** Personaje pixel-art por defecto de cada rol (public/office/characters). */
+/** Each role's default pixel-art character (public/office/characters). */
 const DEFAULT_AVATARS: Record<string, string> = {
   director: 'char_23',
-  priorizador: 'char_09',
-  analista: 'char_13',
-  arquitecto: 'char_16',
-  disenador: 'char_06',
-  desarrollador: 'char_20',
+  prioritizer: 'char_09',
+  analyst: 'char_13',
+  researcher: 'char_21',
+  architect: 'char_16',
+  designer: 'char_06',
+  developer: 'char_20',
   tester: 'char_15',
-  revisor: 'char_03',
+  reviewer: 'char_03',
+  security: 'char_18',
+  documenter: 'char_17',
+  integrator: 'char_14',
 };
 
-/** Monta el planificador, los roles y la persistencia: lo que comparten la terminal y el servidor. */
+/** Builds the scheduler, roles and persistence: what the terminal and the server share. */
 export function createPool(opts: PoolOptions): Pool {
   const roles = loadRoles(join(opts.root, 'roles'));
   for (const role of roles.values()) {
@@ -90,7 +116,7 @@ export function createPool(opts: PoolOptions): Pool {
     role.pluginDir = plugin.dir;
     role.availableSkills = plugin.available;
     if (plugin.missing.length) {
-      console.warn(`Rol ${role.name}: skills no instaladas, se omiten: ${plugin.missing.join(', ')}`);
+      console.warn(`Role ${role.name}: skills not installed, skipping: ${plugin.missing.join(', ')}`);
     }
   }
   const store = openStore(opts.dbFile ?? join(opts.root, 'data', 'pool.db'));
@@ -98,6 +124,8 @@ export function createPool(opts: PoolOptions): Pool {
   const maxConcurrency = opts.maxConcurrency ?? 3;
   const maxRounds = opts.maxRounds ?? 2;
   const agent: AgentFn = opts.agent ?? runClaude;
+  const publish: PublishFn = opts.publish ?? ((task, title, body) => publishBranch(task, title, body));
+  const publishing = new Set<string>();
 
   const pool: Pool = {
     roles,
@@ -124,12 +152,12 @@ export function createPool(opts: PoolOptions): Pool {
       const repo = input.inPlace ? input.repo : assertGitRepo(input.repo);
       const id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
       const ws = input.inPlace
-        ? { workdir: repo, branch: null }
+        ? { workdir: repo, branch: null, baseBranch: null }
         : createWorktree(repo, defaultWorktreesDir(opts.root), id);
       if (hasBlockedPathSegment(ws.workdir)) {
         throw new Error(
-          `Los agentes no pueden editar archivos en ${ws.workdir}: la ruta tiene una carpeta terminada en punto o ` +
-            'espacio y Claude Code exige aprobación manual ahí. Usa una copia aislada o define AGENTS_POOL_WORKTREES.',
+          `Agents cannot edit files in ${ws.workdir}: the path has a folder ending in a dot or a space, ` +
+            'and Claude Code asks for manual approval there. Use an isolated copy or set AGENTS_POOL_WORKTREES.',
         );
       }
       const task: Task = {
@@ -139,6 +167,7 @@ export function createPool(opts: PoolOptions): Pool {
         repo,
         workdir: ws.workdir,
         branch: ws.branch,
+        baseBranch: ws.baseBranch,
         priority: 3,
         status: 'active',
         error: null,
@@ -155,11 +184,46 @@ export function createPool(opts: PoolOptions): Pool {
 
     resumeTask(taskId) {
       const task = pool.scheduler.tasks.get(taskId);
-      if (!task) throw new Error(`Tarea desconocida: ${taskId}`);
+      if (!task) throw new Error(`Unknown task: ${taskId}`);
       if (!existsSync(task.workdir)) {
-        throw new Error(`No se puede reanudar: ya no existe la carpeta de trabajo ${task.workdir}`);
+        throw new Error(`Cannot resume: the working folder no longer exists: ${task.workdir}`);
       }
       resumeTask(taskId, pool.scheduler, maxRounds);
+    },
+
+    approveStep(stepId) {
+      const step = pool.scheduler.steps.get(stepId);
+      if (!step) throw new Error(`Unknown step: ${stepId}`);
+      if (step.status !== 'awaiting_approval') throw new Error(`The step is not waiting for approval: ${stepId}`);
+      if (step.key !== 'integration') {
+        pool.scheduler.approve(stepId);
+        return;
+      }
+      const task = pool.scheduler.tasks.get(step.taskId)!;
+      if (publishing.has(stepId)) throw new Error('This pull request is already being published');
+      if (task.baseBranch && commitsAhead(task.workdir, task.baseBranch) === 0 && !opts.publish) {
+        // The Integrator found nothing to commit: there is nothing to publish.
+        pool.scheduler.approve(stepId);
+        return;
+      }
+      publishing.add(stepId);
+      try {
+        const { title, body } = parsePullRequest(step.output, task.title);
+        const url = publish(task, title, body);
+        task.prUrl = url;
+        step.output = `${step.output.trim()}\n\nPull request: ${url}`;
+        pool.scheduler.approve(stepId);
+      } catch (err) {
+        // Stay waiting for approval, with the problem shown, so the user can fix it and retry.
+        pool.scheduler.note(stepId, err instanceof Error ? err.message : String(err));
+        throw err;
+      } finally {
+        publishing.delete(stepId);
+      }
+    },
+
+    rejectStep(stepId, feedback) {
+      pool.scheduler.reject(stepId, feedback);
     },
   };
 
@@ -180,37 +244,37 @@ export function createPool(opts: PoolOptions): Pool {
       signal: ctx.signal,
     });
 
-  /** Primera vuelta del desarrollo repartido: junta las partes en la copia de la tarea. */
+  /** First round of a split development: brings the parts together in the task's copy. */
   const integrate = async (step: Step, task: Task, ctx: RunContext): Promise<StepResult> => {
     const parts = step.parts!.map((id) => pool.scheduler.steps.get(id)!);
-    ctx.onActivity(`Integrando ${parts.length} partes`);
+    ctx.onActivity(`Integrating ${parts.length} parts`);
     const result = integrateParts(
       task.workdir,
       parts.map((p) => ({ key: p.key, workdir: p.workdir! })),
     );
     const summary = parts
-      .map((p) => `### ${p.title}: ${p.part?.titulo ?? ''}\n\n${p.output.trim()}`)
+      .map((p) => `### ${p.title}: ${p.part?.title ?? ''}\n\n${p.output.trim()}`)
       .join('\n\n');
 
-    let output = `Integré ${result.applied.length} de ${parts.length} partes en ${task.workdir}.` +
-      (result.empty.length ? ` Sin cambios: ${result.empty.join(', ')}.` : '') +
+    let output = `Integrated ${result.applied.length} of ${parts.length} parts in ${task.workdir}.` +
+      (result.empty.length ? ` No changes: ${result.empty.join(', ')}.` : '') +
       `\n\n${summary}`;
     let cost = 0;
     let inputTokens = 0;
     let outputTokens = 0;
 
     if (result.conflicts.length) {
-      ctx.onActivity(`Conflictos al integrar: ${result.conflicts.map((c) => c.key).join(', ')}`);
+      ctx.onActivity(`Conflicts while integrating: ${result.conflicts.map((c) => c.key).join(', ')}`);
       const prompt =
         buildPrompt(step, task, pool.scheduler) +
-        `\n\n## Integración con conflictos\n\nVarios desarrolladores trabajaron en paralelo y sus cambios ya están ` +
-        `en tu directorio, pero algunos chocaron. Resuelve los conflictos (busca marcas <<<<<<< y archivos ` +
-        `*.rej), deja el código funcionando y ejecuta las pruebas.\n\n` +
+        '\n\n## Integration with conflicts\n\nSeveral developers worked in parallel and their changes are ' +
+        'already in your directory, but some clashed. Resolve the conflicts (look for <<<<<<< markers and ' +
+        '*.rej files), leave the code working and run the tests.\n\n' +
         result.conflicts.map((c) => `- ${c.key}: ${c.detail}`).join('\n') +
-        `\n\n## Resúmenes de las partes\n\n${summary}`;
+        `\n\n## Summaries of the parts\n\n${summary}`;
       const fixed = await launch(step, task, ctx, prompt, task.workdir);
       if (!fixed.ok) return fixed;
-      output += `\n\n### Resolución de conflictos\n\n${fixed.output}`;
+      output += `\n\n### Conflict resolution\n\n${fixed.output}`;
       cost = fixed.costUsd;
       inputTokens = fixed.inputTokens;
       outputTokens = fixed.outputTokens;

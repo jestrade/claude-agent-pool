@@ -1,15 +1,15 @@
-// Genera los recursos de la oficina pixel-art a partir de pixel-agents
-// (https://github.com/pixel-agents-hq/pixel-agents, licencia MIT; arte basado
-// en Metro City de JIK-A-4).
+// Builds the pixel-art office assets from pixel-agents
+// (https://github.com/pixel-agents-hq/pixel-agents, MIT license; art based on
+// Metro City by JIK-A-4).
 //
-//   git clone --depth 1 https://github.com/pixel-agents-hq/pixel-agents.git /ruta/pixel-agents
-//   node scripts/build-pixel-assets.mjs /ruta/pixel-agents
+//   git clone --depth 1 https://github.com/pixel-agents-hq/pixel-agents.git /path/to/pixel-agents
+//   node scripts/build-pixel-assets.mjs /path/to/pixel-agents
 //
-// Escribe en public/office/:
-//   characters/char_NN.png  hojas de personaje ya compuestas (128×96: abajo, arriba,
-//                           derecha × caminar 1-3, teclear 1-2, leer 1-2, sentado)
-//   floors/, walls/, furniture/  copias de los recursos que usa la oficina
-//   characters.json         lista de personajes generados
+// Writes to public/office/:
+//   characters/char_NN.png  composed character sheets (128×96: down, up, right ×
+//                           walk 1-3, type 1-2, read 1-2, seated)
+//   floors/, walls/, furniture/  copies of the assets the office uses
+//   characters.json         the list of generated characters
 
 import { build } from 'esbuild';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,11 +23,11 @@ const COUNT = Number(process.argv[3] ?? 24);
 const OUT = join(ROOT, 'public', 'office');
 
 if (!existsSync(join(SRC, 'webview-ui', 'src', 'characters', 'renderer.ts'))) {
-  console.error('Uso: node scripts/build-pixel-assets.mjs <carpeta de pixel-agents> [cantidad]');
+  console.error('Usage: node scripts/build-pixel-assets.mjs <pixel-agents folder> [count]');
   process.exit(2);
 }
 
-// ── 1. El renderizador de personajes de pixel-agents, empaquetado para Node ──
+// ── 1. The pixel-agents character renderer, bundled for Node ──
 
 const charactersDir = join(SRC, 'webview-ui', 'src', 'characters');
 const bundle = await build({
@@ -47,7 +47,7 @@ const bundle = await build({
   platform: 'node',
   write: false,
   logLevel: 'error',
-  // pixel-agents importa sus .ts con extensión .js
+  // pixel-agents imports its .ts files with a .js extension
   plugins: [{
     name: 'ts-from-js',
     setup(b) {
@@ -65,7 +65,7 @@ writeFileSync(tmp, bundle.outputFiles[0].text);
 const lib = await import(tmp);
 rmSync(tmp);
 
-// ── 2. El guardarropa (todas las piezas de art/) ──
+// ── 2. The wardrobe (every piece under art/) ──
 
 const artDir = join(charactersDir, 'art');
 const files = new Map();
@@ -84,7 +84,7 @@ walk(artDir);
 const wardrobe = lib.decodeWardrobe(lib.parseWardrobeManifest(lib.manifest), files, lib.EYE_FOLDERS);
 const renderer = new lib.CharacterRenderer(wardrobe);
 
-// ── 3. Personajes: aleatorios pero siempre los mismos (semilla por número) ──
+// ── 3. Characters: random but always the same (seeded by number) ──
 
 function seeded(seed) {
   let a = seed * 2654435761 >>> 0;
@@ -114,7 +114,7 @@ for (let i = 1; i <= COUNT; i++) {
 }
 writeFileSync(join(OUT, 'characters.json'), JSON.stringify(list, null, 2));
 
-// ── 4. Suelos, paredes y muebles ──
+// ── 4. Floors, walls and furniture ──
 
 const assets = join(SRC, 'webview-ui', 'public', 'assets');
 for (const sub of ['floors', 'walls']) {
@@ -137,4 +137,4 @@ mkdirSync(join(OUT, 'furniture'), { recursive: true });
 for (const f of FURNITURE) copyFileSync(join(assets, 'furniture', f), join(OUT, 'furniture', f.split('/')[1]));
 copyFileSync(join(SRC, 'LICENSE'), join(OUT, 'LICENSE-pixel-agents.txt'));
 
-console.log(`Listo: ${list.length} personajes, ${FURNITURE.length} muebles, suelos y paredes en ${OUT}`);
+console.log(`Done: ${list.length} characters, ${FURNITURE.length} furniture pieces, floors and walls in ${OUT}`);

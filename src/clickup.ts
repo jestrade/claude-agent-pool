@@ -2,19 +2,19 @@ import type { Pool } from './pool.ts';
 import type { Step, Task } from './types.ts';
 
 /**
- * Integración con ClickUp:
- * - Importa las tareas de una lista que tengan una etiqueta (por defecto "agentes")
- *   y las crea en el pool, sobre el repositorio configurado.
- * - Comenta en ClickUp cuando la tarea espera aprobación, termina o falla, y
- *   opcionalmente cambia su estado al terminar.
+ * ClickUp integration:
+ * - Imports the tasks of a list that carry a tag (default "agents") and
+ *   creates them in the pool, on the configured repository.
+ * - Comments in ClickUp when the task waits for approval, finishes or fails,
+ *   and optionally changes its status when it finishes.
  *
- * Configuración por variables de entorno:
- *   CLICKUP_TOKEN        token personal de ClickUp (Settings → Apps → API Token)
- *   CLICKUP_LIST_ID      id de la lista a vigilar
- *   CLICKUP_REPO         ruta del repositorio local sobre el que trabajan los agentes
- *   CLICKUP_TAG          etiqueta que marca las tareas para el pool (por defecto "agentes")
- *   CLICKUP_DONE_STATUS  estado al que pasar la tarea al terminar (opcional, p. ej. "review")
- *   CLICKUP_INTERVAL     segundos entre revisiones (por defecto 60)
+ * Configured with environment variables:
+ *   CLICKUP_TOKEN        personal ClickUp token (Settings → Apps → API Token)
+ *   CLICKUP_LIST_ID      id of the list to watch
+ *   CLICKUP_REPO         path of the local repository the agents work on
+ *   CLICKUP_TAG          tag that marks tasks for the pool (default "agents")
+ *   CLICKUP_DONE_STATUS  status to move the task to when it finishes (optional, e.g. "review")
+ *   CLICKUP_INTERVAL     seconds between checks (default 60)
  */
 
 const API = 'https://api.clickup.com/api/v2';
@@ -43,7 +43,7 @@ export function clickUpConfigFromEnv(env = process.env): ClickUpConfig | null {
     token: CLICKUP_TOKEN,
     listId: CLICKUP_LIST_ID,
     repo: CLICKUP_REPO,
-    tag: env.CLICKUP_TAG || 'agentes',
+    tag: env.CLICKUP_TAG || 'agents',
     doneStatus: env.CLICKUP_DONE_STATUS || null,
     intervalMs: Math.max(15, Number(env.CLICKUP_INTERVAL) || 60) * 1000,
   };
@@ -76,7 +76,7 @@ export class ClickUpSync {
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** Revisa la lista y crea en el pool las tareas etiquetadas que aún no se importaron. */
+  /** Checks the list and creates in the pool the tagged tasks not imported yet. */
   async sync(): Promise<number> {
     if (this.syncing) return 0;
     this.syncing = true;
@@ -97,7 +97,7 @@ export class ClickUpSync {
         });
         this.pool.store.linkClickUp(id, task.id);
         created += 1;
-        await this.comment(id, `🤖 Recibida por el pool de agentes (tarea ${task.id}). Avisaré aquí cuando termine.`);
+        await this.comment(id, `🤖 Picked up by the agent pool (task ${task.id}). I will post here when it finishes.`);
       }
       this.status.imported += created;
       this.status.lastSync = Date.now();
@@ -111,10 +111,10 @@ export class ClickUpSync {
   }
 
   private onStep(step: Step): void {
-    if (step.status !== 'awaiting_approval') return;
+    if (step.status !== 'awaiting_approval' || step.error) return;
     const task = this.pool.scheduler.tasks.get(step.taskId);
     if (task?.source?.kind !== 'clickup') return;
-    void this.comment(task.source.id, `⏸️ ${step.title} terminó y espera aprobación en el tablero del pool.`);
+    void this.comment(task.source.id, `⏸️ ${step.title} finished and is waiting for approval on the pool's board.`);
   }
 
   private onTask(task: Task): void {
@@ -124,18 +124,21 @@ export class ClickUpSync {
     const cost = steps.reduce((sum, s) => sum + s.costUsd, 0);
     const verdicts = steps
       .filter((s) => s.verdict)
-      .map((s) => `${s.title}: ${s.verdict === 'approved' ? 'aprobado' : 'rechazado'}`)
+      .map((s) => `${s.title}: ${s.verdict}`)
       .join(' · ');
+    const where = task.prUrl
+      ? `Pull request: ${task.prUrl}.`
+      : `Changes on branch ${task.branch ?? '(no branch)'}, folder ${task.workdir}.`;
     const lines: Record<Task['status'], string> = {
       active: '',
-      done: `✅ Terminada. ${verdicts}. Cambios sin confirmar en la rama ${task.branch ?? '(sin rama)'}, carpeta ${task.workdir}.`,
-      failed: `❌ Falló: ${task.error}`,
-      cancelled: '🛑 Cancelada desde el pool.',
-      interrupted: '⚠️ Interrumpida: el servidor del pool se cerró. Se puede reanudar desde el tablero.',
+      done: `✅ Done. ${verdicts}. ${where}`,
+      failed: `❌ Failed: ${task.error}`,
+      cancelled: '🛑 Cancelled from the pool.',
+      interrupted: '⚠️ Interrupted: the pool server stopped. It can be resumed from the board.',
     };
     const id = task.source.id;
     void (async () => {
-      await this.comment(id, `${lines[task.status]} Costo equivalente: $${cost.toFixed(2)}.`);
+      await this.comment(id, `${lines[task.status]} Equivalent cost: $${cost.toFixed(2)}.`);
       if (task.status === 'done' && this.cfg.doneStatus) {
         await this.safe(() => this.call('PUT', `/task/${encodeURIComponent(id)}`, { status: this.cfg.doneStatus }));
       }
@@ -163,7 +166,7 @@ export class ClickUpSync {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
-    if (!res.ok) throw new Error(`ClickUp respondió ${res.status}: ${text.slice(0, 200)}`);
+    if (!res.ok) throw new Error(`ClickUp answered ${res.status}: ${text.slice(0, 200)}`);
     return text ? JSON.parse(text) : {};
   }
 }

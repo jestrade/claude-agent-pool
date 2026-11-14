@@ -1,52 +1,52 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pool de agentes</title>
+  <title>Agent Pool</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header class="top">
-    <h1>Pool de agentes</h1>
+    <h1>Agent Pool</h1>
     <div class="meters" id="meters"></div>
-    <span class="conn" id="conn" title="Conexión con el servidor"></span>
+    <span class="conn" id="conn" title="Connection to the server"></span>
   </header>
 
   <main class="layout">
-    <section class="chat" aria-label="Chat con el Director">
+    <section class="chat" aria-label="Chat with the Director">
       <div class="chat-head">
         <div class="director-head" id="director-head"><h2>Director</h2></div>
-        <span class="typing" id="typing" hidden>escribiendo…</span>
-        <button type="button" class="ghost small" id="speak-toggle" aria-pressed="false">Voz: no</button>
+        <span class="typing" id="typing" hidden>typing…</span>
+        <button type="button" class="ghost small" id="speak-toggle" aria-pressed="false">Voice: off</button>
       </div>
       <div class="messages" id="messages" aria-live="polite"></div>
       <form class="composer" id="composer">
         <div class="project-row">
-          <label for="project">Proyecto</label>
+          <label for="project">Project</label>
           <select id="project"></select>
-          <button type="button" class="ghost" id="add-project">Añadir…</button>
+          <button type="button" class="ghost" id="add-project">Add…</button>
         </div>
-        <textarea id="input" rows="3" placeholder="Describe una tarea o pregunta en qué anda el equipo…" required></textarea>
+        <textarea id="input" rows="3" placeholder="Describe a task or ask what the team is doing…" required></textarea>
         <div class="composer-foot">
-          <span class="hint" id="hint">Enter envía · Mayús+Enter salto de línea · Alt+M micrófono</span>
+          <span class="hint" id="hint">Enter sends · Shift+Enter new line · Alt+M microphone</span>
           <div class="send-row">
-            <button type="button" class="ghost mic" id="mic" aria-pressed="false">Hablar</button>
-            <button type="submit">Enviar</button>
+            <button type="button" class="ghost mic" id="mic" aria-pressed="false">Speak</button>
+            <button type="submit">Send</button>
           </div>
         </div>
       </form>
     </section>
 
     <section class="board">
-      <h2>Oficina</h2>
+      <h2>Office</h2>
       <div class="office" id="office">
         <div class="office-scene" id="office-scene"></div>
         <div class="office-tip" id="office-tip" hidden></div>
       </div>
-      <h2>Agentes</h2>
+      <h2>Agents</h2>
       <div class="agents" id="agents"></div>
-      <h2>Tareas</h2>
+      <h2>Tasks</h2>
       <div class="tasks" id="tasks"></div>
     </section>
   </main>

@@ -3,10 +3,10 @@ export type Effort = 'low' | 'medium' | 'high';
 export type Verdict = 'approved' | 'rejected';
 
 /**
- * waiting            esperando a que otro agente termine (ver Scheduler.waitingOn)
- * queued             listo, sin cupo de concurrencia
- * running            trabajando
- * awaiting_approval  terminó y espera el visto bueno del usuario
+ * waiting            waiting for another agent to finish (see Scheduler.waitingOn)
+ * queued             ready, but no free concurrency slot
+ * running            working
+ * awaiting_approval  finished and waiting for the user's approval
  */
 export type StepStatus =
   | 'waiting'
@@ -17,17 +17,17 @@ export type StepStatus =
   | 'failed'
   | 'skipped';
 
-/** interrupted: el servidor se cerró con la tarea en curso; se puede reanudar. */
+/** interrupted: the server stopped while the task was running; it can be resumed. */
 export type TaskStatus = 'active' | 'done' | 'failed' | 'cancelled' | 'interrupted';
 
-/** Una parte del desarrollo que un Desarrollador hace en paralelo con otros. */
+/** A slice of the development work that one Developer does in parallel with others. */
 export interface DevPart {
-  titulo: string;
-  descripcion: string;
-  archivos: string[];
+  title: string;
+  description: string;
+  files: string[];
 }
 
-/** De dónde vino la tarea, si no la creó el usuario en el tablero. */
+/** Where the task came from, when the user did not create it on the board. */
 export interface TaskSource {
   kind: 'clickup';
   id: string;
@@ -37,28 +37,28 @@ export interface TaskSource {
 export interface Step {
   id: string;
   taskId: string;
-  /** Clave del paso dentro de la tarea: spec, desarrollo, pruebas… */
+  /** The step's key within its task: spec, dev, tests… */
   key: string;
   role: string;
   title: string;
   dependsOn: string[];
   status: StepStatus;
   model: ModelTier;
-  /** Modelo con el que se planeó el paso, antes de cualquier escalada. */
+  /** The model the step was planned with, before any escalation. */
   initialModel: ModelTier;
   effort: Effort;
   modelReason: string;
-  /** Carpeta propia del paso (copia aislada de una parte); si no, la de la tarea. */
+  /** The step's own folder (the isolated copy of a part); otherwise the task's. */
   workdir?: string;
-  /** Si es una parte del desarrollo en paralelo: qué le toca. */
+  /** For a parallel part of the development: what it covers. */
   part?: DevPart;
-  /** En el paso de desarrollo: ids de las partes que debe integrar en su primera vuelta. */
+  /** On the dev step: ids of the parts it integrates in its first round. */
   parts?: string[];
-  /** Vueltas de retrabajo pedidas por el Tester o el Revisor. */
+  /** Rework rounds requested by the checks or the user. */
   round: number;
-  /** Intentos dentro de la vuelta actual (fallos de ejecución). */
+  /** Attempts within the current round (execution failures). */
   attempt: number;
-  /** Si es true, al terminar espera aprobación del usuario. */
+  /** When true, the step waits for the user's approval when it finishes. */
   gate: boolean;
   feedback: string[];
   output: string;
@@ -77,16 +77,20 @@ export interface Task {
   title: string;
   prompt: string;
   repo: string;
-  /** Directorio donde trabajan los agentes (worktree aislado o el propio repo). */
+  /** Folder the agents work in (an isolated worktree, or the repository itself). */
   workdir: string;
   branch: string | null;
-  /** 1 = urgente … 5 = puede esperar. */
+  /** The repository branch the task started from; the pull request targets it. */
+  baseBranch: string | null;
+  /** 1 = urgent … 5 = can wait. */
   priority: number;
   status: TaskStatus;
   error: string | null;
   createdAt: number;
-  /** Vueltas de retrabajo permitidas; reanudar una tarea rechazada concede una más. */
+  /** Rework rounds allowed; resuming a rejected task grants one more. */
   roundsAllowed?: number;
+  /** URL of the pull request, once published. */
+  prUrl?: string;
   source?: TaskSource;
 }
 
@@ -101,7 +105,7 @@ export interface StepResult {
 
 export interface RunContext {
   onActivity: (text: string) => void;
-  /** Se activa si el usuario cancela la tarea: el agente debe detenerse. */
+  /** Fires when the user cancels the task: the agent must stop. */
   signal: AbortSignal;
 }
 

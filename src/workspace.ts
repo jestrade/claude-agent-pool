@@ -6,7 +6,7 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
-/** Ejecuta git pasando datos por la entrada estándar; devuelve si terminó bien y su salida de error. */
+/** Runs git with data on stdin; returns whether it succeeded and its stderr. */
 function gitInput(cwd: string, input: string, ...args: string[]): { ok: boolean; stderr: string } {
   try {
     execFileSync('git', ['-C', cwd, ...args], { input, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -16,14 +16,14 @@ function gitInput(cwd: string, input: string, ...args: string[]): { ok: boolean;
   }
 }
 
-/** Comprueba que la carpeta es un repositorio git con al menos un commit y devuelve su ruta absoluta. */
+/** Checks that the folder is a git repository with at least one commit and returns its absolute path. */
 export function assertGitRepo(repo: string): string {
   const root = resolve(repo);
-  if (!existsSync(root)) throw new Error(`No existe la carpeta: ${root}`);
+  if (!existsSync(root)) throw new Error(`Folder not found: ${root}`);
   try {
     git(root, 'rev-parse', '--verify', 'HEAD');
   } catch {
-    throw new Error(`${root} no es un repositorio git con al menos un commit.`);
+    throw new Error(`${root} is not a git repository with at least one commit.`);
   }
   return root;
 }
@@ -31,35 +31,38 @@ export function assertGitRepo(repo: string): string {
 export interface Workspace {
   workdir: string;
   branch: string | null;
+  baseBranch: string | null;
 }
 
 /**
- * Crea una copia aislada del repositorio (worktree de git en una rama nueva)
- * para que los agentes de una tarea no pisen el trabajo del usuario ni el de
- * otras tareas. No modifica la rama actual del repo.
+ * Creates an isolated copy of the repository (a git worktree on a new branch)
+ * so a task's agents never step on the user's work or on other tasks. The
+ * repository's current branch is left untouched.
  */
 export function createWorktree(repo: string, worktreesDir: string, taskId: string): Workspace {
   const root = assertGitRepo(repo);
+  let baseBranch: string | null = git(root, 'rev-parse', '--abbrev-ref', 'HEAD');
+  if (baseBranch === 'HEAD') baseBranch = null; // detached HEAD
   const branch = `agents/${taskId}`;
   const workdir = resolve(worktreesDir, taskId);
   mkdirSync(dirname(workdir), { recursive: true });
   git(root, 'worktree', 'add', '-b', branch, workdir, 'HEAD');
-  return { workdir, branch };
+  return { workdir, branch, baseBranch };
 }
 
 /**
- * Claude Code exige aprobación manual para editar archivos cuya ruta tiene una
- * carpeta terminada en punto o espacio (patrón sospechoso en Windows), así que
- * un agente no interactivo no puede escribir ahí.
+ * Claude Code asks for manual approval to edit files whose path has a folder
+ * ending in a dot or a space (a suspicious pattern on Windows), so a
+ * non-interactive agent cannot write there.
  */
 export function hasBlockedPathSegment(path: string): boolean {
   return resolve(path).split(sep).some((part) => /[. ]$/.test(part) && part !== '.' && part !== '..');
 }
 
 /**
- * Carpeta donde se crean las copias de trabajo. Se puede fijar con la variable
- * AGENTS_POOL_WORKTREES; si no, se usa data/worktrees del proyecto, salvo que esa
- * ruta esté bloqueada para edición, en cuyo caso se usa /Users/Shared.
+ * Where working copies are created. Set it with AGENTS_POOL_WORKTREES; otherwise
+ * the project's data/worktrees is used, unless that path is blocked for editing,
+ * in which case /Users/Shared is used.
  */
 export function defaultWorktreesDir(projectRoot: string): string {
   const fromEnv = process.env.AGENTS_POOL_WORKTREES;
@@ -69,44 +72,44 @@ export function defaultWorktreesDir(projectRoot: string): string {
 }
 
 /**
- * Copia aislada para una parte del desarrollo en paralelo, creada desde la rama
- * de la tarea. Si ya existe (un reintento), se reutiliza.
+ * An isolated copy for one parallel part of the development, created from the
+ * task's branch. Reused if it already exists (a retry).
  */
 export function createPartWorktree(task: { repo: string; workdir: string; branch: string | null }, key: string): string {
-  if (!task.branch) throw new Error('Las partes en paralelo necesitan una tarea en copia aislada');
+  if (!task.branch) throw new Error('Parallel parts need a task in an isolated copy');
   const workdir = `${task.workdir}-${key}`;
   if (existsSync(workdir)) return workdir;
   git(task.repo, 'worktree', 'add', '-b', `${task.branch}-${key}`, workdir, task.branch);
   return workdir;
 }
 
-/** Quita la copia aislada de una parte y su rama, con git. No falla si ya no existen. */
+/** Removes a part's isolated copy and its branch, with git. Does not fail if they are already gone. */
 export function dropPartWorktree(task: { repo: string; branch: string | null }, workdir: string, key: string): void {
   try {
     git(task.repo, 'worktree', 'remove', '--force', workdir);
   } catch {
-    // ya no existe
+    // already gone
   }
   try {
     if (task.branch) git(task.repo, 'branch', '-D', `${task.branch}-${key}`);
   } catch {
-    // ya no existe
+    // already gone
   }
 }
 
 export interface IntegrationResult {
-  /** Partes aplicadas sin conflicto. */
+  /** Parts applied without conflicts. */
   applied: string[];
-  /** Partes sin cambios. */
+  /** Parts with no changes. */
   empty: string[];
-  /** Partes con conflicto y el detalle de git. */
+  /** Parts that conflicted, with git's details. */
   conflicts: { key: string; detail: string }[];
 }
 
 /**
- * Lleva los cambios de cada parte a la copia de la tarea, como cambios sin
- * confirmar. Si una parte choca con otra, quedan marcas de conflicto en los
- * archivos para que un Desarrollador las resuelva.
+ * Brings each part's changes into the task's copy as uncommitted changes. If
+ * one part clashes with another, conflict markers are left in the files for a
+ * Developer to resolve.
  */
 export function integrateParts(taskWorkdir: string, parts: { key: string; workdir: string }[]): IntegrationResult {
   const result: IntegrationResult = { applied: [], empty: [], conflicts: [] };
@@ -124,7 +127,52 @@ export function integrateParts(taskWorkdir: string, parts: { key: string; workdi
     if (applied.ok) result.applied.push(part.key);
     else result.conflicts.push({ key: part.key, detail: applied.stderr.trim() });
   }
-  // Deja todo como cambios sin preparar, igual que si lo hubiera hecho un solo desarrollador.
+  // Leave everything unstaged, as if a single developer had made the changes.
   git(taskWorkdir, 'reset', '-q');
   return result;
+}
+
+/** Commits on the task branch that are not on the base branch. */
+export function commitsAhead(workdir: string, baseBranch: string): number {
+  try {
+    return Number(git(workdir, 'rev-list', '--count', `${baseBranch}..HEAD`));
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Publishes the task branch: pushes it to `origin` and opens a pull request
+ * against the base branch with the GitHub CLI. Returns the pull request URL.
+ * Only called after the user approves the Integrator's step.
+ */
+export function publishBranch(
+  task: { workdir: string; branch: string | null; baseBranch: string | null },
+  title: string,
+  body: string,
+  run: (cmd: string, args: string[], input?: string) => string = (cmd, args, input) =>
+    execFileSync(cmd, args, { cwd: task.workdir, encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'pipe'] }).trim(),
+): string {
+  if (!task.branch) throw new Error('This task has no branch of its own to publish.');
+  if (!task.baseBranch) throw new Error('The base branch is unknown (the repository was on a detached HEAD).');
+  const fail = (what: string, err: any) =>
+    new Error(`${what}: ${String(err?.stderr ?? err?.message ?? err).trim().split('\n').slice(-3).join(' ')}`);
+  try {
+    run('git', ['remote', 'get-url', 'origin']);
+  } catch {
+    throw new Error('The repository has no "origin" remote, so the branch cannot be pushed.');
+  }
+  try {
+    run('git', ['push', '-u', 'origin', task.branch]);
+  } catch (err) {
+    throw fail('git push failed', err);
+  }
+  try {
+    return run('gh', ['pr', 'create', '--base', task.baseBranch, '--head', task.branch, '--title', title, '--body-file', '-'], body);
+  } catch (err: any) {
+    if (err?.code === 'ENOENT') {
+      throw new Error(`Branch ${task.branch} was pushed, but the GitHub CLI (gh) is not installed to open the pull request.`);
+    }
+    throw fail(`Branch ${task.branch} was pushed, but opening the pull request failed`, err);
+  }
 }

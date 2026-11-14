@@ -8,27 +8,27 @@ import type { Step } from './types.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const USAGE = `Uso: npm run task -- --repo <carpeta> [opciones] "descripción de la tarea"
+const USAGE = `Usage: npm run task -- --repo <folder> [options] "task description"
 
-Opciones:
-  --repo <carpeta>      Repositorio local sobre el que trabajan los agentes (obligatorio)
-  --concurrencia <n>    Máximo de agentes trabajando a la vez (por defecto 3)
-  --aprobar <pasos>     Pasos que esperan tu visto bueno, separados por coma (p. ej. spec)
-  --vueltas <n>         Máximo de vueltas de retrabajo si pruebas o revisión rechazan (por defecto 2)
-  --en-sitio            Trabajar directamente en la carpeta, sin copia aislada de git`;
+Options:
+  --repo <folder>       Local repository the agents work on (required)
+  --concurrency <n>     Maximum agents working at once (default 3)
+  --approve <steps>     Steps that wait for your approval, comma-separated (e.g. spec)
+  --rounds <n>          Maximum rework rounds when the checks reject (default 2)
+  --in-place            Work directly in the folder, without an isolated git copy`;
 
 const STATUS_LABEL: Record<Step['status'], string> = {
-  waiting: 'ESPERANDO',
-  queued: 'EN COLA',
-  running: 'TRABAJANDO',
-  awaiting_approval: 'ESPERA TU APROBACIÓN',
-  done: 'HECHO',
-  failed: 'FALLÓ',
-  skipped: 'OMITIDO',
+  waiting: 'WAITING',
+  queued: 'QUEUED',
+  running: 'WORKING',
+  awaiting_approval: 'WAITING FOR YOUR APPROVAL',
+  done: 'DONE',
+  failed: 'FAILED',
+  skipped: 'SKIPPED',
 };
 
 function log(line: string): void {
-  console.log(`${new Date().toLocaleTimeString('es', { hour12: false })}  ${line}`);
+  console.log(`${new Date().toLocaleTimeString('en-GB', { hour12: false })}  ${line}`);
 }
 
 async function main(): Promise<void> {
@@ -36,10 +36,10 @@ async function main(): Promise<void> {
     allowPositionals: true,
     options: {
       repo: { type: 'string' },
-      concurrencia: { type: 'string', default: '3' },
-      aprobar: { type: 'string', default: '' },
-      vueltas: { type: 'string', default: '2' },
-      'en-sitio': { type: 'boolean', default: false },
+      concurrency: { type: 'string', default: '3' },
+      approve: { type: 'string', default: '' },
+      rounds: { type: 'string', default: '2' },
+      'in-place': { type: 'boolean', default: false },
     },
   });
   const prompt = positionals.join(' ').trim();
@@ -48,12 +48,12 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const repo = resolve(values.repo);
-  if (!existsSync(repo)) throw new Error(`No existe la carpeta: ${repo}`);
+  if (!existsSync(repo)) throw new Error(`Folder not found: ${repo}`);
 
   const pool = createPool({
     root: ROOT,
-    maxConcurrency: Number(values.concurrencia),
-    maxRounds: Number(values.vueltas),
+    maxConcurrency: Number(values.concurrency),
+    maxRounds: Number(values.rounds),
   });
   const { scheduler } = pool;
 
@@ -62,14 +62,14 @@ async function main(): Promise<void> {
     let detail = '';
     if (step.status === 'waiting') {
       const blockers = scheduler.waitingOn(step);
-      if (blockers.length === 0 || step.attempt + step.round === 0) return; // aún no ha empezado nunca, o pasa a la cola ya
-      detail = ` a ${blockers.map((s) => s.title).join(', ')}`;
+      if (blockers.length === 0 || step.attempt + step.round === 0) return; // never started yet, or queued right away
+      detail = ` for ${blockers.map((s) => s.title).join(', ')}`;
     } else if (step.status === 'running') {
-      detail = ` con ${step.modelReason} · esfuerzo ${step.effort}`;
-      if (step.round) detail += ` · vuelta ${step.round}`;
+      detail = ` with ${step.modelReason} · effort ${step.effort}`;
+      if (step.round) detail += ` · round ${step.round}`;
     } else if (step.status === 'done') {
       detail = ` · $${step.costUsd.toFixed(4)}`;
-      if (step.verdict) detail += ` · ${step.verdict === 'approved' ? 'APROBADO' : 'RECHAZADO'}`;
+      if (step.verdict) detail += ` · ${step.verdict === 'approved' ? 'APPROVED' : 'REJECTED'}`;
     } else if (step.status === 'failed' || (step.status === 'queued' && step.error)) {
       detail = ` · ${step.error}`;
     } else if (step.status === 'skipped') {
@@ -77,11 +77,23 @@ async function main(): Promise<void> {
     }
     log(`[${step.title}] ${STATUS_LABEL[step.status]}${detail}`);
 
-    if (step.status === 'awaiting_approval') {
+    if (step.status === 'awaiting_approval' && !step.error) {
       console.log(`\n${step.output}\n`);
-      void rl.question(`¿Apruebas el resultado de ${step.title}? [s/n] `).then((answer) => {
-        if (answer.trim().toLowerCase().startsWith('s')) scheduler.approve(step.id);
-        else scheduler.failTask(step.taskId, `Rechazaste el resultado de ${step.title}`);
+      const question = step.key === 'integration'
+        ? 'Push the branch and open the pull request? [y/n] '
+        : `Approve the result of ${step.title}? [y/n] `;
+      void rl.question(question).then((answer) => {
+        if (!answer.trim().toLowerCase().startsWith('y')) {
+          if (step.key === 'integration') scheduler.approve(step.id); // keep the commit, publish nothing
+          else scheduler.failTask(step.taskId, `You rejected the result of ${step.title}`);
+          return;
+        }
+        try {
+          pool.approveStep(step.id);
+        } catch (err) {
+          log(`Could not publish: ${err instanceof Error ? err.message : String(err)}`);
+          scheduler.approve(step.id);
+        }
       });
     }
   });
@@ -90,16 +102,16 @@ async function main(): Promise<void> {
   const task = pool.createTask({
     repo,
     prompt,
-    gates: values.aprobar.split(',').map((g) => g.trim()).filter(Boolean),
-    inPlace: values['en-sitio'],
+    gates: values.approve.split(',').map((g) => g.trim()).filter(Boolean),
+    inPlace: values['in-place'],
   });
-  log(`Tarea ${task.id} · carpeta de trabajo: ${task.workdir}${task.branch ? ` · rama ${task.branch}` : ''}`);
+  log(`Task ${task.id} · working folder: ${task.workdir}${task.branch ? ` · branch ${task.branch}` : ''}`);
 
   const finished = await scheduler.whenFinished(task.id);
   rl.close();
 
   const steps = scheduler.stepsOf(task.id);
-  console.log('\nPaso                    Modelo   Vueltas  Costo equiv.');
+  console.log('\nStep                    Model    Rounds   Equiv. cost');
   for (const s of steps) {
     const model = s.status === 'skipped' ? '—' : s.model;
     console.log(`${s.title.padEnd(24)}${model.padEnd(9)}${String(s.round).padEnd(9)}$${s.costUsd.toFixed(4)}`);
@@ -108,9 +120,9 @@ async function main(): Promise<void> {
   console.log(`${'Total'.padEnd(42)}$${total.toFixed(4)}\n`);
 
   if (finished.status === 'done') {
-    log(`Tarea terminada. Cambios sin confirmar en ${task.workdir}`);
+    log(finished.prUrl ? `Task done. Pull request: ${finished.prUrl}` : `Task done. Changes in ${task.workdir}`);
   } else {
-    log(`Tarea fallida: ${finished.error}`);
+    log(`Task failed: ${finished.error}`);
     process.exitCode = 1;
   }
 }
