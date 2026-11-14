@@ -19,12 +19,12 @@ export interface SchedulerOptions {
  * límite global de concurrencia. Emite:
  *   'step'     (step)        cada vez que cambia el estado de un paso
  *   'activity' (step, text)  lo último que hizo el agente de ese paso
- *   'task'     (task)        cuando una tarea se crea, termina o falla
+ *   'task'     (task)        cuando una tarea se crea, termina, falla, se cancela o se reanuda
  */
 export class Scheduler extends EventEmitter {
   readonly tasks = new Map<string, Task>();
   readonly steps = new Map<string, Step>();
-  private readonly running = new Set<string>();
+  private readonly running = new Map<string, AbortController>();
   private readonly opts: SchedulerOptions;
 
   constructor(opts: SchedulerOptions) {
@@ -39,6 +39,15 @@ export class Scheduler extends EventEmitter {
     this.emit('task', task);
     for (const s of steps) this.emit('step', s);
     this.tick();
+  }
+
+  /** Añade pasos a una tarea en curso (p. ej. las partes del desarrollo en paralelo). */
+  addSteps(steps: Step[]): void {
+    for (const s of steps) {
+      this.mustTask(s.taskId);
+      this.steps.set(s.id, s);
+      this.emit('step', s);
+    }
   }
 
   stepsOf(taskId: string): Step[] {
@@ -127,11 +136,52 @@ export class Scheduler extends EventEmitter {
   }
 
   failTask(taskId: string, error: string): void {
+    this.stop(taskId, 'failed', error);
+  }
+
+  /** Detiene una tarea en curso: los agentes que estén trabajando se interrumpen. */
+  cancel(taskId: string): void {
+    const task = this.mustTask(taskId);
+    if (task.status !== 'active') throw new Error('Solo se puede cancelar una tarea en curso');
+    this.stop(taskId, 'cancelled', 'Cancelada por el usuario.');
+  }
+
+  private stop(taskId: string, status: 'failed' | 'cancelled', error: string): void {
     const task = this.mustTask(taskId);
     if (task.status !== 'active') return;
-    task.status = 'failed';
+    task.status = status;
     task.error = error;
+    for (const step of this.stepsOf(taskId)) this.running.get(step.id)?.abort();
     this.emit('task', task);
+    this.tick();
+  }
+
+  /**
+   * Vuelve a poner en marcha una tarea detenida. Los pasos que no terminaron
+   * se repiten desde el principio; lo terminado se conserva. No arranca nada:
+   * quien llama decide si hace falta algo más y luego llama a tick().
+   * Devuelve cuántos pasos se reiniciaron.
+   */
+  reactivate(taskId: string): number {
+    const task = this.mustTask(taskId);
+    if (task.status === 'active' || task.status === 'done') throw new Error('La tarea no está detenida');
+    if ([...this.running.keys()].some((id) => this.steps.get(id)?.taskId === taskId)) {
+      throw new Error('Aún hay agentes de esta tarea terminando; inténtalo en unos segundos');
+    }
+    task.status = 'active';
+    task.error = null;
+    let reset = 0;
+    for (const step of this.stepsOf(taskId)) {
+      if (step.status === 'failed' || step.status === 'running' || step.status === 'queued') {
+        step.status = 'waiting';
+        step.attempt = 0;
+        step.error = null;
+        reset += 1;
+      }
+    }
+    this.emit('task', task);
+    for (const step of this.stepsOf(taskId)) this.emit('step', step);
+    return reset;
   }
 
   private escalate(step: Step, reason: string): void {
@@ -141,7 +191,7 @@ export class Scheduler extends EventEmitter {
     step.model = up;
   }
 
-  private tick(): void {
+  tick(): void {
     const active = [...this.steps.values()].filter(
       (s) => this.tasks.get(s.taskId)?.status === 'active',
     );
@@ -182,10 +232,12 @@ export class Scheduler extends EventEmitter {
     step.startedAt = Date.now();
     step.finishedAt = null;
     step.lastActivity = '';
-    this.running.add(step.id);
+    const controller = new AbortController();
+    this.running.set(step.id, controller);
     this.emit('step', step);
 
     const ctx = {
+      signal: controller.signal,
       onActivity: (text: string) => {
         step.lastActivity = text;
         this.emit('activity', step, text);
@@ -212,6 +264,22 @@ export class Scheduler extends EventEmitter {
     step.costUsd += result.costUsd;
     step.inputTokens += result.inputTokens;
     step.outputTokens += result.outputTokens;
+
+    // La tarea se detuvo mientras este agente trabajaba: se guarda lo hecho, sin seguir el flujo.
+    if (this.tasks.get(step.taskId)?.status !== 'active') {
+      if (result.ok) {
+        step.error = null;
+        step.output = result.output;
+        this.opts.annotate?.(step);
+        step.status = 'done';
+      } else {
+        step.status = 'failed';
+        step.error = result.error ?? 'Detenido';
+      }
+      this.emit('step', step);
+      this.tick();
+      return;
+    }
 
     if (!result.ok) {
       step.error = result.error ?? 'fallo sin detalle';

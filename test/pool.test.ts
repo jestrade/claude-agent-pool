@@ -261,7 +261,7 @@ test('pool: el estado para el Director dice quién espera a quién, y el rechazo
 test('perfiles: valores por defecto por rol y cambios guardados por el usuario', () => {
   const pool = createPool({ root: join(import.meta.dirname, '..'), dbFile: ':memory:', run: async () => ok('x') });
   assert.equal(pool.profiles().tester!.name, 'Tere');
-  assert.equal(pool.profiles().tester!.avatar, 'tester');
+  assert.equal(pool.profiles().tester!.avatar, 'char_15');
   assert.ok(pool.profiles().director!.description.length > 10);
   pool.store.setProfile('tester', { name: 'Tomás', avatar: 'semilla-7', description: 'Prueba todo' });
   assert.deepEqual(pool.profiles().tester, { name: 'Tomás', avatar: 'semilla-7', description: 'Prueba todo' });

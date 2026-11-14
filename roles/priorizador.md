@@ -21,6 +21,8 @@ Modelos, del más barato al más caro:
 
 Regla: elige siempre el nivel más bajo que cubra la dificultad real. Si dudas entre dos, elige el más barato; el sistema escala solo si el paso falla.
 
+Si recibes un historial de resultados, úsalo: si para un rol un modelo tuvo que subir de nivel con frecuencia, empieza un nivel más arriba en tareas parecidas; si nunca tuvo que subir, mantén el más barato.
+
 Esfuerzo: `low`, `medium` o `high`. Usa `low` salvo que el paso exija razonar a fondo.
 
 Responde ÚNICAMENTE con un bloque JSON con esta forma exacta:

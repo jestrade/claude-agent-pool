@@ -31,6 +31,11 @@ export interface Store {
   /** Perfiles personalizados por el usuario, por nombre de rol. */
   profiles(): Record<string, AgentProfile>;
   setProfile(role: string, profile: AgentProfile): void;
+  /** Resumen de resultados pasados por rol y modelo, para que el Priorizador elija mejor. */
+  history(): string;
+  /** Relación entre tareas de ClickUp y tareas del pool. */
+  linkClickUp(clickupId: string, taskId: string): void;
+  clickUpTask(clickupId: string): string | null;
 }
 
 export function openStore(file: string): Store {
@@ -49,6 +54,12 @@ export function openStore(file: string): Store {
     );
     CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY, added_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS agents (role TEXT PRIMARY KEY, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS outcomes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, task_id TEXT NOT NULL, role TEXT NOT NULL,
+      step_key TEXT NOT NULL, initial_model TEXT NOT NULL, final_model TEXT NOT NULL, effort TEXT NOT NULL,
+      rounds INTEGER NOT NULL, cost REAL NOT NULL, task_status TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS clickup_links (clickup_id TEXT PRIMARY KEY, task_id TEXT NOT NULL);
   `);
 
   const saveTask = db.prepare('INSERT OR REPLACE INTO tasks (id, status, data) VALUES (?, ?, ?)');
@@ -71,9 +82,21 @@ export function openStore(file: string): Store {
       scheduler.on('activity', (step: Step, text: string) => {
         addEvent.run(Date.now(), step.taskId, step.id, 'activity', JSON.stringify({ text }));
       });
+      const addOutcome = db.prepare(
+        `INSERT INTO outcomes (ts, task_id, role, step_key, initial_model, final_model, effort, rounds, cost, task_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
       scheduler.on('task', (task: Task) => {
         putTask(task);
         addEvent.run(Date.now(), task.id, null, 'task', JSON.stringify({ status: task.status, error: task.error }));
+        // Al terminar una tarea se guarda cómo le fue a cada paso, para el historial.
+        if (task.status === 'done' || task.status === 'failed') {
+          for (const s of scheduler.stepsOf(task.id)) {
+            if (s.status === 'skipped' || s.key === 'triage' || (s.parts?.length && s.round === 0)) continue;
+            addOutcome.run(Date.now(), task.id, s.role, s.key, s.initialModel ?? s.model, s.model, s.effort,
+              s.round, s.costUsd, task.status);
+          }
+        }
       });
     },
 
@@ -82,8 +105,8 @@ export function openStore(file: string): Store {
       for (const row of db.prepare('SELECT data FROM tasks').all()) {
         const task = JSON.parse(String(row.data)) as Task;
         if (task.status === 'active') {
-          task.status = 'failed';
-          task.error = 'Interrumpida: el servidor se cerró mientras la tarea estaba en curso.';
+          task.status = 'interrupted';
+          task.error = 'Interrumpida: el servidor se cerró mientras la tarea estaba en curso. Puedes reanudarla.';
           interrupted.add(task.id);
           putTask(task);
         }
@@ -127,6 +150,28 @@ export function openStore(file: string): Store {
         out[String(row.role)] = JSON.parse(String(row.data)) as AgentProfile;
       }
       return out;
+    },
+
+    history() {
+      const rows = db.prepare(`
+        SELECT role, initial_model AS model, COUNT(*) AS n,
+               SUM(CASE WHEN final_model <> initial_model THEN 1 ELSE 0 END) AS escalated,
+               AVG(cost) AS cost
+        FROM (SELECT * FROM outcomes ORDER BY id DESC LIMIT 300)
+        GROUP BY role, initial_model ORDER BY role, initial_model`).all();
+      return rows
+        .map((r) => `- ${r.role} empezando con ${r.model}: ${r.n} pasos, ${r.escalated} tuvieron que subir de modelo, ` +
+          `costo medio $${Number(r.cost).toFixed(3)}`)
+        .join('\n');
+    },
+
+    linkClickUp(clickupId, taskId) {
+      db.prepare('INSERT OR REPLACE INTO clickup_links (clickup_id, task_id) VALUES (?, ?)').run(clickupId, taskId);
+    },
+
+    clickUpTask(clickupId) {
+      const row = db.prepare('SELECT task_id FROM clickup_links WHERE clickup_id = ?').get(clickupId);
+      return row ? String(row.task_id) : null;
     },
 
     setProfile(role, profile) {

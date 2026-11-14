@@ -15,6 +15,12 @@ export interface Role {
   model: ModelTier;
   effort: Effort;
   systemPrompt: string;
+  /** Skills declaradas en el rol (`plugin:skill` o `skill` de ~/.claude/skills). */
+  skills: string[];
+  /** Plugin con las skills del rol, montado por el pool al arrancar. */
+  pluginDir?: string | null;
+  /** Nombres con los que el agente ve sus skills. */
+  availableSkills?: string[];
 }
 
 /** Solo lectura: explorar el repo y consultar git, sin modificar nada. */
@@ -62,6 +68,7 @@ export function parseRole(source: string, file = 'rol'): Role {
     model,
     effort,
     systemPrompt: m[2]!.trim(),
+    skills: (meta.skills ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   };
 }
 

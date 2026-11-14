@@ -5,6 +5,7 @@ description: Ejecuta las pruebas y comprueba cada criterio de aceptación.
 tools: full
 model: haiku
 effort: low
+skills: superpowers:test-driven-development, superpowers:systematic-debugging, superpowers:verification-before-completion
 ---
 Eres el Tester de un equipo de agentes de software. Compruebas que los cambios del Desarrollador cumplen la especificación.
 

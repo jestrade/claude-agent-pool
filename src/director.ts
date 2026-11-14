@@ -7,7 +7,9 @@ import type { Step } from './types.ts';
 export type DirectorAction =
   | { tipo: 'crear_tarea'; descripcion: string; aprobar_spec?: boolean }
   | { tipo: 'aprobar'; paso: string }
-  | { tipo: 'rechazar'; paso: string; motivo?: string };
+  | { tipo: 'rechazar'; paso: string; motivo?: string }
+  | { tipo: 'cancelar'; tarea: string }
+  | { tipo: 'reanudar'; tarea: string };
 
 export interface DirectorReply {
   text: string;
@@ -34,6 +36,9 @@ export function parseDirectorReply(output: string): { text: string; action: Dire
     const a = JSON.parse(m[1]!);
     if (a?.tipo === 'crear_tarea' && typeof a.descripcion === 'string' && a.descripcion.trim()) {
       return { text, action: { tipo: 'crear_tarea', descripcion: a.descripcion.trim(), aprobar_spec: a.aprobar_spec === true } };
+    }
+    if ((a?.tipo === 'cancelar' || a?.tipo === 'reanudar') && typeof a.tarea === 'string') {
+      return { text, action: { tipo: a.tipo, tarea: a.tarea } };
     }
     if ((a?.tipo === 'aprobar' || a?.tipo === 'rechazar') && typeof a.paso === 'string') {
       return { text, action: { tipo: a.tipo, paso: a.paso, motivo: typeof a.motivo === 'string' ? a.motivo : undefined } };
@@ -63,9 +68,16 @@ export function describeState(pool: Pool, activeProject: string | null): string 
   for (const task of shown) {
     const steps = scheduler.stepsOf(task.id);
     const cost = steps.reduce((sum, s) => sum + s.costUsd, 0);
-    const state = task.status === 'active' ? 'en curso' : task.status === 'done' ? 'terminada' : `fallida (${task.error})`;
+    const state = {
+      active: 'en curso',
+      done: 'terminada',
+      failed: `fallida (${task.error})`,
+      cancelled: 'cancelada',
+      interrupted: 'interrumpida, se puede reanudar',
+    }[task.status];
     lines.push(`\nTarea ${task.id} [${state}] prioridad ${task.priority}, costo equivalente $${cost.toFixed(2)}: ${task.title}`);
     lines.push(`  repo: ${task.repo}${task.branch ? ` · rama ${task.branch} · cambios en ${task.workdir}` : ''}`);
+    if (task.source) lines.push(`  viene de ClickUp: ${task.source.url}`);
     for (const step of steps) {
       let line = `  - ${who(step)}, id ${step.id}: ${STATUS_TEXT[step.status]}`;
       if (step.status === 'waiting') {
@@ -73,6 +85,7 @@ export function describeState(pool: Pool, activeProject: string | null): string 
         if (blockers.length) line += ` a ${blockers.join(' y ')}`;
       }
       if (step.status === 'running') line += ` con ${step.model}${step.lastActivity ? `; última acción: ${step.lastActivity}` : ''}`;
+      if (step.part) line += `; parte en paralelo: ${step.part.titulo}`;
       if (step.verdict) line += step.verdict === 'approved' ? ' (aprobado)' : ' (rechazado)';
       if (step.round) line += `, vuelta ${step.round}`;
       lines.push(line);

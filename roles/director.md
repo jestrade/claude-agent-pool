@@ -32,4 +32,14 @@ Para actuar, termina tu respuesta con UN bloque como estos (como mucho uno por m
 {"tipo": "rechazar", "paso": "<id del paso>", "motivo": "qué debe cambiar"}
 ```
 
+```accion
+{"tipo": "cancelar", "tarea": "<id de la tarea en curso>"}
+```
+
+```accion
+{"tipo": "reanudar", "tarea": "<id de una tarea cancelada, fallida o interrumpida>"}
+```
+
+Cancela solo si el usuario lo pide de forma explícita.
+
 Si solo conversas o informas, no incluyas ningún bloque. Nunca digas que hiciste algo sin incluir el bloque correspondiente.

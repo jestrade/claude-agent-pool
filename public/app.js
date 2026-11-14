@@ -1,4 +1,4 @@
-'use strict';
+import { characterList, mountOffice, portrait } from './office.js';
 
 const state = {
   tasks: new Map(),
@@ -31,49 +31,89 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
-// ── Avatares ────────────────────────────────────────────────────────────────
+// ── Oficina y personajes ────────────────────────────────────────────────────
+// Personajes pixel-art (pixel-agents): cada agente tiene su escritorio en la oficina.
 
-function seededRandom(seed) {
-  let a = 2166136261;
-  for (let i = 0; i < seed.length; i++) a = Math.imul(a ^ seed.charCodeAt(i), 16777619);
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+/** Retrato fijo de un personaje. */
+function avatar(id, size = 40) {
+  const el = portrait(id, size);
+  el.setAttribute('aria-hidden', 'true');
+  return el;
 }
 
-/** Avatar circular de píxeles: la misma semilla produce siempre el mismo dibujo. */
-function avatar(seed, size = 40, working = false) {
-  const NS = 'http://www.w3.org/2000/svg';
-  const CELLS = 6;
-  const rand = seededRandom(seed || 'agente');
-  const hue = Math.floor(rand() * 360);
-  const hues = [hue, hue, (hue + 25 + Math.floor(rand() * 50)) % 360];
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${CELLS} ${CELLS}`);
-  svg.setAttribute('width', size);
-  svg.setAttribute('height', size);
-  svg.setAttribute('shape-rendering', 'crispEdges');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', `avatar${working ? ' working' : ''}`);
-  for (let y = 0; y < CELLS; y++) {
-    for (let x = 0; x < CELLS; x++) {
-      const cell = document.createElementNS(NS, 'rect');
-      cell.setAttribute('x', x);
-      cell.setAttribute('y', y);
-      cell.setAttribute('width', 1.02);
-      cell.setAttribute('height', 1.02);
-      const h2 = hues[Math.floor(rand() * hues.length)];
-      cell.setAttribute('fill', `hsl(${h2} ${60 + Math.floor(rand() * 35)}% ${22 + Math.floor(rand() * 60)}%)`);
-      svg.append(cell);
+const READERS = new Set(['priorizador', 'analista', 'arquitecto', 'disenador', 'revisor']);
+const recentResult = new Map(); // rol → { kind: 'done' | 'error', at }
+const voiceState = { speaking: false, listening: false };
+
+function topStepOf(roleName) {
+  return [...state.steps.values()]
+    .filter((s) => s.role === roleName && state.tasks.get(s.taskId)?.status === 'active' && LIVE.includes(s.status))
+    .sort((a, b) => LIVE.indexOf(a.status) - LIVE.indexOf(b.status))[0];
+}
+
+/** Qué hace cada agente en la oficina, a partir del estado del pool. */
+function officeViewFor(roleName) {
+  const profile = profileOf(roleName);
+  const view = { character: profile.avatar, name: profile.name, mode: 'idle', bubble: null };
+  if (roleName === 'director') {
+    if (voiceState.speaking) view.mode = 'speaking';
+    else if (voiceState.listening) view.mode = 'listening';
+    else if (state.directorBusy) Object.assign(view, { mode: 'work', thinking: true });
+  } else {
+    const top = topStepOf(roleName);
+    if (top?.status === 'running') Object.assign(view, { mode: 'work', reading: READERS.has(roleName) });
+    else if (top?.status === 'awaiting_approval') view.mode = 'approval';
+    else if (top) view.mode = 'waiting';
+  }
+  const recent = recentResult.get(roleName);
+  if (recent && Date.now() - recent.at < 6000) view.bubble = recent.kind;
+  return view;
+}
+
+let office = null;
+function updateAvatarInputs() {
+  if (!office) return;
+  office.update(Object.fromEntries(state.roles.map((r) => [r.name, officeViewFor(r.name)])));
+}
+
+/** Descripción breve de lo que hace un agente, para la tarjeta flotante de la oficina. */
+function agentSummary(roleName) {
+  const role = state.roles.find((r) => r.name === roleName);
+  const profile = profileOf(roleName);
+  let status = 'Libre';
+  let detail = '';
+  if (roleName === 'director') {
+    status = voiceState.speaking ? 'Hablando' : voiceState.listening ? 'Escuchando' : state.directorBusy ? 'Respondiendo en el chat' : 'Libre';
+  } else {
+    const top = topStepOf(roleName);
+    if (top) {
+      status = stepStateText(top) + (top.status === 'running' ? ` · ${top.model}` : '');
+      detail = top.status === 'running' && top.lastActivity ? top.lastActivity : state.tasks.get(top.taskId)?.title ?? '';
     }
   }
-  return svg;
+  return { name: profile.name, role: role?.title ?? roleName, status, detail };
 }
 
-const profileOf = (role) => state.profiles[role] ?? { name: role, avatar: role, description: '' };
+function showAgentTip(roleName, evt) {
+  const tip = $('office-tip');
+  if (!roleName || !evt) {
+    tip.hidden = true;
+    return;
+  }
+  const info = agentSummary(roleName);
+  tip.replaceChildren(
+    h('div', { class: 'tip-name' }, `${info.name} · ${info.role}`),
+    h('div', { class: 'tip-status' }, info.status),
+    info.detail ? h('div', { class: 'tip-detail' }, info.detail) : null,
+    h('div', { class: 'tip-hint' }, 'Clic para cambiar su personaje'),
+  );
+  const box = $('office').getBoundingClientRect();
+  tip.style.left = `${Math.min(evt.clientX - box.left + 14, box.width - 240)}px`;
+  tip.style.top = `${evt.clientY - box.top + 14}px`;
+  tip.hidden = false;
+}
+
+const profileOf = (role) => state.profiles[role] ?? { name: role, avatar: 'char_01', description: '' };
 const agentName = (step) => profileOf(step.role).name;
 
 const STATUS = {
@@ -85,8 +125,12 @@ const STATUS = {
   failed: 'Falló',
   skipped: 'Omitido',
 };
-const TASK_STATUS = { active: 'En curso', done: 'Terminada', failed: 'Fallida' };
-const GRAPH = [['triage'], ['spec'], ['diseno_tecnico', 'diseno_visual'], ['desarrollo'], ['pruebas', 'revision']];
+const TASK_STATUS = {
+  active: 'En curso', done: 'Terminada', failed: 'Fallida', cancelled: 'Cancelada', interrupted: 'Interrumpida',
+};
+const RESUMABLE = ['failed', 'cancelled', 'interrupted'];
+// PARTES: las partes del desarrollo en paralelo, si el Arquitecto lo repartió.
+const GRAPH = [['triage'], ['spec'], ['diseno_tecnico', 'diseno_visual'], 'PARTES', ['desarrollo'], ['pruebas', 'revision']];
 const LIVE = ['running', 'awaiting_approval', 'waiting', 'queued'];
 
 const money = (n) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
@@ -114,10 +158,13 @@ function waitingOn(step) {
 
 function stepStateText(step) {
   if (step.status === 'waiting') {
-    const blockers = waitingOn(step).map(agentName);
+    const blockers = waitingOn(step).map((s) => (s.part ? `${agentName(s)} (parte ${s.key.split('_')[1]})` : agentName(s)));
     return blockers.length ? `Espera a ${blockers.join(' y ')}` : STATUS.waiting;
   }
   if (step.status === 'queued') return 'En cola (sin cupo)';
+  if (step.parts?.length && step.round === 0 && step.status !== 'done') {
+    if (step.status === 'running') return 'Integrando partes';
+  }
   if (step.status === 'running' && step.startedAt) return `Trabajando · ${elapsed(step.startedAt)}`;
   if (step.status === 'done' && step.verdict) return step.verdict === 'approved' ? 'Aprobado' : 'Rechazado';
   return STATUS[step.status];
@@ -137,12 +184,16 @@ function renderMeters() {
     .reduce((sum, s) => sum + s.costUsd, 0);
   const pct = (v) => (v == null ? '—' : `${Math.round(v * 100)} %`);
   const meter = (label, value) => h('span', { class: 'meter' }, `${label} `, h('b', {}, value));
-  $('meters').replaceChildren(
+  $('meters').replaceChildren(...[
     meter('Agentes activos', `${running} de ${state.maxConcurrency}`),
     meter('Costo equivalente hoy', money(today)),
     meter('Límite del plan, 5 h', pct(state.limits?.fiveHour)),
     meter('7 días', pct(state.limits?.sevenDay)),
-  );
+    state.clickUp?.enabled
+      ? h('span', { class: 'meter', title: state.clickUp.error || `Lista ${state.clickUp.listId}` }, 'ClickUp ',
+          h('b', { class: state.clickUp.error ? 'warn' : '' }, state.clickUp.error ? 'con error' : 'conectado'))
+      : null,
+  ].filter(Boolean));
 }
 
 // ── Agentes ─────────────────────────────────────────────────────────────────
@@ -161,12 +212,17 @@ function renderAgents() {
         h('button', {
           class: 'avatar-button', type: 'button', title: `Cambiar nombre y avatar de ${profile.name}`,
           'aria-label': `Editar a ${profile.name}`, onclick: () => openProfile(role.name),
-        }, avatar(profile.avatar, 44, status === 'running')),
+        }, avatar(profile.avatar, 34)),
         h('div', { class: 'agent-id' },
           h('div', { class: 'agent-name' }, profile.name),
           h('div', { class: 'agent-role' }, role.title)),
         h('span', { class: 'badge' }, status ? STATUS[status] : 'Libre')),
       h('div', { class: 'agent-desc' }, profile.description),
+      role.skills?.length || role.missingSkills?.length
+        ? h('div', { class: 'agent-skills', title: 'Skills del rol (se definen en roles/)' },
+            (role.skills ?? []).map((s) => h('span', { class: 'chip' }, s)),
+            (role.missingSkills ?? []).map((s) => h('span', { class: 'chip missing', title: 'No instalada' }, s)))
+        : null,
       isDirector && state.directorBusy ? h('div', { class: 'agent-line' }, 'Respondiendo en el chat') : null,
       live.map((step) => h('div', { class: 'agent-line' },
         h('div', { class: 'what' }, state.tasks.get(step.taskId).title),
@@ -186,7 +242,7 @@ function renderNode(step) {
     onclick: () => openDetail(step.id),
   },
     h('div', { class: 'node-title' },
-      avatar(profileOf(step.role).avatar, 18, step.status === 'running'),
+      avatar(profileOf(step.role).avatar, 20),
       h('span', {}, `${agentName(step)} · ${step.title}`)),
     h('div', { class: 'node-state', 'data-live': step.id }, stepStateText(step)),
     step.status === 'skipped' ? null : h('div', { class: 'node-foot' },
@@ -200,12 +256,14 @@ function renderTask(task) {
   const byKey = new Map(steps.map((s) => [s.key, s]));
   const cost = steps.reduce((sum, s) => sum + s.costUsd, 0);
   const columns = [];
-  GRAPH.forEach((keys, i) => {
-    const nodes = keys.map((k) => byKey.get(k)).filter(Boolean);
-    if (!nodes.length) return;
-    if (i > 0) columns.push(h('div', { class: 'arrow', 'aria-hidden': 'true' }, '→'));
+  for (const keys of GRAPH) {
+    const nodes = keys === 'PARTES'
+      ? steps.filter((s) => s.part).sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }))
+      : keys.map((k) => byKey.get(k)).filter(Boolean);
+    if (!nodes.length) continue;
+    if (columns.length) columns.push(h('div', { class: 'arrow', 'aria-hidden': 'true' }, '→'));
     columns.push(h('div', { class: 'col' }, nodes.map(renderNode)));
-  });
+  }
   const meta = [`${baseName(task.repo)}`, `prioridad ${task.priority}`, `costo equivalente ${money(cost)}`];
   if (task.branch) meta.push(`rama ${task.branch}`);
   return h('article', { class: 'task' },
@@ -213,10 +271,27 @@ function renderTask(task) {
       h('div', {},
         h('div', { class: 'task-title' }, task.title),
         h('div', { class: 'task-meta' }, meta.join(' · '))),
-      h('span', { class: `badge s-${task.status}` }, TASK_STATUS[task.status])),
+      h('div', { class: 'task-actions' },
+        task.source ? h('a', { class: 'chip', href: task.source.url, target: '_blank', rel: 'noopener' }, 'ClickUp') : null,
+        task.status === 'active'
+          ? h('button', { class: 'danger small-btn', type: 'button', onclick: () => taskAction(task, 'cancel') }, 'Cancelar')
+          : null,
+        RESUMABLE.includes(task.status)
+          ? h('button', { class: 'ghost small-btn', type: 'button', onclick: () => taskAction(task, 'resume') }, 'Reanudar')
+          : null,
+        h('span', { class: `badge s-${task.status}` }, TASK_STATUS[task.status]))),
     task.status === 'done' ? h('div', { class: 'task-meta' }, `Cambios sin confirmar en ${task.workdir}`) : null,
     task.error ? h('div', { class: 'task-error' }, task.error) : null,
     h('div', { class: 'graph' }, columns));
+}
+
+async function taskAction(task, action) {
+  if (action === 'cancel' && !confirm(`¿Cancelar "${task.title}"? Los agentes que estén trabajando se detendrán.`)) return;
+  try {
+    await post(`/api/tasks/${encodeURIComponent(task.id)}/${action}`, {});
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 function renderTasks() {
@@ -277,17 +352,20 @@ function openProfile(roleName) {
   const role = state.roles.find((r) => r.name === roleName);
   const profile = profileOf(roleName);
   let chosen = profile.avatar;
-  let options = [profile.avatar, ...Array.from({ length: 11 }, (_, i) => `${roleName}-${i + 1}`)];
 
   const name = h('input', { type: 'text', maxlength: 40, value: profile.name, required: true, id: 'profile-name' });
   const description = h('textarea', { rows: 2, maxlength: 240, id: 'profile-desc' }, profile.description);
-  const grid = h('div', { class: 'avatar-grid', role: 'radiogroup', 'aria-label': 'Avatar' });
-  const drawGrid = () => grid.replaceChildren(...options.map((seed) => h('button', {
-    class: `avatar-option${seed === chosen ? ' selected' : ''}`, type: 'button', role: 'radio',
-    'aria-checked': seed === chosen ? 'true' : 'false', 'aria-label': `Avatar ${seed}`,
-    onclick: () => { chosen = seed; drawGrid(); },
-  }, avatar(seed, 52))));
-  drawGrid();
+  const grid = h('div', { class: 'avatar-grid', role: 'radiogroup', 'aria-label': 'Personaje' }, h('div', { class: 'empty' }, 'Cargando personajes…'));
+  let options = [];
+  const drawGrid = () => grid.replaceChildren(...options.map((opt) => h('button', {
+    class: `avatar-option${opt.id === chosen ? ' selected' : ''}`, type: 'button', role: 'radio',
+    'aria-checked': opt.id === chosen ? 'true' : 'false', 'aria-label': opt.name, title: opt.name,
+    onclick: () => { chosen = opt.id; drawGrid(); },
+  }, portrait(opt.id, 36, true), h('span', { class: 'avatar-name' }, opt.name))));
+  characterList().then((ids) => {
+    options = ids.map((id, i) => ({ id, name: `Personaje ${i + 1}` }));
+    drawGrid();
+  });
 
   const form = h('form', {
     class: 'profile-form',
@@ -308,15 +386,8 @@ function openProfile(roleName) {
     h('label', { for: 'profile-name' }, 'Nombre'), name,
     h('label', { for: 'profile-desc' }, 'Descripción del rol'), description,
     h('div', { class: 'avatar-label' },
-      h('span', {}, 'Avatar'),
-      h('button', {
-        class: 'ghost', type: 'button',
-        onclick: () => {
-          const batch = Math.random().toString(36).slice(2, 8);
-          options = [chosen, ...Array.from({ length: 11 }, (_, i) => `${batch}-${i}`)];
-          drawGrid();
-        },
-      }, 'Ver otros')),
+      h('span', {}, 'Personaje'),
+      h('span', { class: 'hint' }, 'Arte de pixel-agents · genera más con scripts/build-pixel-assets.mjs')),
     grid,
     h('div', { class: 'approval-buttons' }, h('button', { type: 'submit' }, 'Guardar')));
   $('profile-body').replaceChildren(form);
@@ -337,7 +408,7 @@ function renderChat() {
   box.scrollTop = box.scrollHeight;
   $('typing').hidden = !state.directorBusy;
   const director = profileOf('director');
-  $('director-head').replaceChildren(avatar(director.avatar, 30, state.directorBusy), h('h2', {}, `${director.name} · Director`));
+  $('director-head').replaceChildren(avatar(director.avatar, 26), h('h2', {}, `${director.name} · Director`));
 }
 
 function savedProject() {
@@ -410,9 +481,22 @@ function speak(text) {
   const clean = text.replace(/[`*_#>]/g, '').replace(/\s+/g, ' ').trim();
   const utterance = new SpeechSynthesisUtterance(clean);
   utterance.lang = voiceLang;
+  utterance.onstart = () => startSpeakingAvatar();
+  utterance.onend = utterance.onerror = () => stopSpeakingAvatar();
   const voice = speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith('es'));
   if (voice) utterance.voice = voice;
   speechSynthesis.speak(utterance);
+}
+
+// Mientras habla, el personaje del Director lo muestra en la oficina.
+function startSpeakingAvatar() {
+  voiceState.speaking = true;
+  updateAvatarInputs();
+}
+function stopSpeakingAvatar() {
+  if (canSpeak && speechSynthesis.speaking) return;
+  voiceState.speaking = false;
+  updateAvatarInputs();
 }
 
 function renderSpeakToggle() {
@@ -428,12 +512,17 @@ function renderSpeakToggle() {
 $('speak-toggle').addEventListener('click', () => {
   speakReplies = !speakReplies;
   try { localStorage.setItem('speak', speakReplies ? '1' : '0'); } catch { /* sin almacenamiento */ }
-  if (!speakReplies && canSpeak) speechSynthesis.cancel();
+  if (!speakReplies && canSpeak) {
+    speechSynthesis.cancel();
+    stopSpeakingAvatar();
+  }
   renderSpeakToggle();
   if (speakReplies) speak('Voz activada.');
 });
 
 function setListening(on, message) {
+  voiceState.listening = on;
+  updateAvatarInputs();
   const mic = $('mic');
   mic.classList.toggle('listening', on);
   mic.setAttribute('aria-pressed', String(on));
@@ -512,6 +601,7 @@ function announceStep(step, before) {
 
 function announceTask(task, before) {
   if (before !== 'active' || task.status === 'active') return;
+  if (task.status === 'cancelled' || task.status === 'interrupted') return;
   speak(task.status === 'done' ? `Tarea terminada: ${task.title}` : `La tarea falló: ${task.title}`);
 }
 
@@ -533,6 +623,7 @@ async function loadState() {
   state.tasks = new Map(data.tasks.map((t) => [t.id, t]));
   state.steps = new Map(data.steps.map((s) => [s.id, s]));
   Object.assign(state, {
+    clickUp: data.clickUp,
     roles: data.roles, profiles: data.profiles, chat: data.chat, projects: data.projects,
     limits: data.limits, maxConcurrency: data.maxConcurrency, directorBusy: data.directorBusy,
   });
@@ -542,6 +633,13 @@ async function loadState() {
   renderProjects();
   renderChat();
   renderBoard();
+  if (!office) {
+    office = mountOffice($('office-scene'), {
+      onAgentClick: (role) => openProfile(role),
+      onAgentHover: (role, evt) => showAgentTip(role, evt),
+    });
+  }
+  updateAvatarInputs();
 }
 
 function connect() {
@@ -557,6 +655,11 @@ function connect() {
       const before = state.steps.get(ev.step.id)?.status;
       state.steps.set(ev.step.id, ev.step);
       announceStep(ev.step, before);
+      if (before === 'running' && (ev.step.status === 'done' || ev.step.status === 'awaiting_approval')) {
+        recentResult.set(ev.step.role, { kind: 'done', at: Date.now() });
+      } else if (before === 'running' && ev.step.status === 'failed') {
+        recentResult.set(ev.step.role, { kind: 'error', at: Date.now() });
+      }
       if (ev.step.id === openStepId && before !== ev.step.status) renderDetail();
       renderBoard();
     } else if (ev.type === 'task') {
@@ -576,6 +679,7 @@ function connect() {
       renderChat();
     } else if (ev.type === 'director') {
       state.directorBusy = ev.busy;
+      updateAvatarInputs();
       renderChat();
       renderAgents();
     } else if (ev.type === 'limits') {
@@ -585,6 +689,7 @@ function connect() {
       state.profiles = ev.profiles;
       renderChat();
       renderBoard();
+      updateAvatarInputs();
     } else if (ev.type === 'projects') {
       state.projects = ev.projects;
       renderProjects();
@@ -594,6 +699,7 @@ function connect() {
 
 // Refresca los cronómetros sin redibujar el tablero, para no interrumpir clics ni foco.
 setInterval(() => {
+  updateAvatarInputs();
   for (const el of document.querySelectorAll('[data-live]')) {
     const step = state.steps.get(el.dataset.live);
     if (step?.status === 'running') el.textContent = liveText(step, el.dataset.model === '1');

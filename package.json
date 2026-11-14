@@ -13,6 +13,8 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
+    "esbuild": "^0.25.12",
+    "pngjs": "^7.0.0",
     "typescript": "^7.0.2"
   }
 }

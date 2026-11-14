@@ -4,6 +4,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ChatMessage } from './db.ts';
 import { askDirector, type DirectorAction } from './director.ts';
+import { ClickUpSync, clickUpConfigFromEnv } from './clickup.ts';
+import { notify } from './notify.ts';
 import { createPool } from './pool.ts';
 import type { Step, Task } from './types.ts';
 import { assertGitRepo } from './workspace.ts';
@@ -15,8 +17,13 @@ const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 const STATIC: Record<string, [file: string, type: string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/office.js': ['office.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };
+
+/** Arte de la oficina (public/office): solo estas carpetas y tipos de archivo. */
+const OFFICE_DIR = join(ROOT, 'public', 'office');
+const OFFICE_FILE = /^\/office\/(?:(characters|floors|walls|furniture)\/)?([a-z0-9][a-z0-9_-]*\.(png|json))$/i;
 
 const pool = createPool({
   root: ROOT,
@@ -35,6 +42,35 @@ function broadcast(event: Record<string, unknown>): void {
 
 scheduler.on('step', (step: Step) => broadcast({ type: 'step', step }));
 scheduler.on('task', (task: Task) => broadcast({ type: 'task', task }));
+
+// ── Avisos del sistema ───────────────────────────────────────────────────────
+// Solo en los cambios de estado, no cada vez que se repite un evento.
+
+const lastStepStatus = new Map<string, Step['status']>();
+const lastTaskStatus = new Map<string, Task['status']>();
+for (const s of scheduler.steps.values()) lastStepStatus.set(s.id, s.status);
+for (const t of scheduler.tasks.values()) lastTaskStatus.set(t.id, t.status);
+
+scheduler.on('step', (step: Step) => {
+  const before = lastStepStatus.get(step.id);
+  lastStepStatus.set(step.id, step.status);
+  if (step.status === 'awaiting_approval' && before !== 'awaiting_approval') {
+    const name = pool.profiles()[step.role]?.name ?? step.title;
+    notify('Pool de agentes', `${name} (${step.title}) espera tu aprobación`);
+  }
+});
+scheduler.on('task', (task: Task) => {
+  const before = lastTaskStatus.get(task.id);
+  lastTaskStatus.set(task.id, task.status);
+  if (before !== 'active') return;
+  if (task.status === 'done') notify('Tarea terminada', task.title);
+  if (task.status === 'failed') notify('La tarea falló', task.title);
+});
+
+// ── ClickUp ──────────────────────────────────────────────────────────────────
+
+const clickUpConfig = clickUpConfigFromEnv();
+const clickUp = clickUpConfig ? new ClickUpSync(clickUpConfig, pool) : null;
 scheduler.on('activity', (step: Step, text: string) => broadcast({ type: 'activity', stepId: step.id, text }));
 pool.events.on('limits', (limits) => broadcast({ type: 'limits', limits }));
 
@@ -57,6 +93,14 @@ function perform(action: DirectorAction, activeProject: string | null): string |
       prompt: action.descripcion,
       gates: action.aprobar_spec ? ['spec'] : [],
     });
+    return null;
+  }
+  if (action.tipo === 'cancelar') {
+    pool.cancelTask(action.tarea);
+    return null;
+  }
+  if (action.tipo === 'reanudar') {
+    pool.resumeTask(action.tarea);
     return null;
   }
   if (action.tipo === 'aprobar') scheduler.approve(action.paso);
@@ -96,13 +140,19 @@ function snapshot() {
   return {
     tasks: [...scheduler.tasks.values()],
     steps: [...scheduler.steps.values()],
-    roles: [...pool.roles.values()].map((r) => ({ name: r.name, title: r.title })),
+    roles: [...pool.roles.values()].map((r) => ({
+      name: r.name,
+      title: r.title,
+      skills: (r.availableSkills ?? []).map((s) => s.split(':').pop()),
+      missingSkills: r.skills.filter((s) => !(r.availableSkills ?? []).some((a) => a.endsWith(`:${s.split(':').pop()}`))),
+    })),
     profiles: pool.profiles(),
     chat: store.chat(),
     projects: store.projects(),
     limits: pool.limits,
     maxConcurrency: pool.maxConcurrency,
     directorBusy,
+    clickUp: clickUp?.status ?? { enabled: false },
   };
 }
 
@@ -139,6 +189,15 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (asset) {
       res.writeHead(200, { 'content-type': asset[1], 'cache-control': 'no-store' });
       res.end(await readFile(join(ROOT, 'public', asset[0])));
+      return;
+    }
+    const office = OFFICE_FILE.exec(pathname);
+    if (office) {
+      const file = await readFile(join(OFFICE_DIR, office[1] ?? '', office[2]!)).catch(() => null);
+      if (!file) return json(res, 404, { error: 'No encontrado' });
+      const type = office[3]!.toLowerCase() === 'png' ? 'image/png' : 'application/json; charset=utf-8';
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'max-age=3600' });
+      res.end(file);
       return;
     }
     if (pathname === '/api/state') return json(res, 200, snapshot());
@@ -186,6 +245,14 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     return json(res, 200, { ok: true });
   }
 
+  const taskAction = /^\/api\/tasks\/([^/]+)\/(cancel|resume)$/.exec(pathname);
+  if (taskAction) {
+    const id = decodeURIComponent(taskAction[1]!);
+    if (taskAction[2] === 'cancel') pool.cancelTask(id);
+    else pool.resumeTask(id);
+    return json(res, 200, { ok: true });
+  }
+
   const stepAction = /^\/api\/steps\/([^/]+)\/(approve|reject)$/.exec(pathname);
   if (stepAction) {
     const id = decodeURIComponent(stepAction[1]!);
@@ -212,4 +279,8 @@ setInterval(() => {
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Pool de agentes en http://localhost:${PORT}`);
+  if (clickUp) {
+    clickUp.start();
+    console.log(`ClickUp: vigilando la lista ${clickUpConfig!.listId} (etiqueta "${clickUpConfig!.tag}")`);
+  }
 });
