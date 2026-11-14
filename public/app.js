@@ -146,43 +146,6 @@ function updateOffice() {
   office.update(Object.fromEntries(state.roles.map((r) => [r.name, officeViewFor(r.name)])));
 }
 
-/** A short description of what an agent is doing, for the office's floating card. */
-function agentSummary(roleName) {
-  const role = state.roles.find((r) => r.name === roleName);
-  const profile = profileOf(roleName);
-  let status = 'Free';
-  let detail = '';
-  if (roleName === 'director') {
-    status = voiceState.speaking ? 'Speaking' : voiceState.listening ? 'Listening' : state.directorBusy ? 'Replying in the chat' : 'Free';
-  } else {
-    const top = topStepOf(roleName);
-    if (top) {
-      status = stepStateText(top) + (top.status === 'running' ? ` · ${top.model}` : '');
-      detail = top.status === 'running' && top.lastActivity ? top.lastActivity : state.tasks.get(top.taskId)?.title ?? '';
-    }
-  }
-  return { name: role?.title ?? roleName, status, detail };
-}
-
-function showAgentTip(roleName, evt) {
-  const tip = $('office-tip');
-  if (!roleName || !evt) {
-    tip.hidden = true;
-    return;
-  }
-  const info = agentSummary(roleName);
-  tip.replaceChildren(
-    h('div', { class: 'tip-name' }, info.name),
-    h('div', { class: 'tip-status' }, info.status),
-    info.detail ? h('div', { class: 'tip-detail' }, info.detail) : null,
-    h('div', { class: 'tip-hint' }, 'Click to change their character'),
-  );
-  const box = $('office').getBoundingClientRect();
-  tip.style.left = `${Math.min(evt.clientX - box.left + 14, box.width - 240)}px`;
-  tip.style.top = `${evt.clientY - box.top + 14}px`;
-  tip.hidden = false;
-}
-
 // ── Header ──────────────────────────────────────────────────────────────────
 
 function renderMeters() {
@@ -222,7 +185,7 @@ function renderAgents() {
         h('button', {
           class: 'avatar-button', type: 'button', title: `Change the ${role.title}'s name and character`,
           'aria-label': `Edit the ${role.title}`, onclick: () => openProfile(role.name),
-        }, avatar(profile.avatar, 34)),
+        }, avatar(profile.avatar, 26)),
         h('div', { class: 'agent-id' },
           h('div', { class: 'agent-name' }, role.title)),
         h('span', { class: 'badge' }, status ? STATUS[status] : 'Free')),
@@ -251,7 +214,7 @@ function renderNode(step) {
     onclick: () => openDetail(step.id),
   },
     h('div', { class: 'node-title' },
-      avatar(profileOf(step.role).avatar, 20),
+      avatar(profileOf(step.role).avatar, 16),
       h('span', {}, `${agentName(step)} · ${step.title}`)),
     h('div', { class: 'node-state', 'data-live': step.id }, stepStateText(step)),
     step.status === 'skipped' ? null : h('div', { class: 'node-foot' },
@@ -290,6 +253,11 @@ function renderTask(task) {
         RESUMABLE.includes(task.status)
           ? h('button', { class: 'ghost small-btn', type: 'button', onclick: () => taskAction(task, 'resume') }, 'Resume')
           : null,
+        task.archivedAt
+          ? h('button', { class: 'ghost small-btn', type: 'button', onclick: () => taskAction(task, 'unarchive') }, 'Restore')
+          : task.status !== 'active'
+            ? h('button', { class: 'ghost small-btn', type: 'button', title: 'Move to the history', onclick: () => taskAction(task, 'archive') }, 'Archive')
+            : null,
         h('span', { class: `badge s-${task.status}` }, TASK_STATUS[task.status]))),
     task.status === 'done' && !task.prUrl
       ? h('div', { class: 'task-meta' }, task.branch ? `Changes on branch ${task.branch}, in ${task.workdir}` : `Changes in ${task.workdir}`)
@@ -308,11 +276,55 @@ async function taskAction(task, action) {
   }
 }
 
+const tasksView = { history: false };
+const finished = (t) => t.status !== 'active' && !t.archivedAt;
+
 function renderTasks() {
-  const tasks = [...state.tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
+  const all = [...state.tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
+  const current = all.filter((t) => !t.archivedAt);
+  const archived = all.filter((t) => t.archivedAt).sort((a, b) => b.archivedAt - a.archivedAt);
+  const done = current.filter(finished);
+  const shown = tasksView.history ? archived : current;
+
+  const tab = (history, label) => h('button', {
+    class: `tab${tasksView.history === history ? ' on' : ''}`, type: 'button', 'aria-pressed': String(tasksView.history === history),
+    onclick: () => { tasksView.history = history; renderTasks(); },
+  }, label);
+  const toolbar = h('div', { class: 'tasks-bar' },
+    h('div', { class: 'tabs' }, tab(false, `Board (${current.length})`), tab(true, `History (${archived.length})`)),
+    !tasksView.history && done.length
+      ? h('button', { class: 'ghost small-btn', type: 'button', onclick: archiveFinished }, `Archive ${done.length} finished`)
+      : null);
+
+  const empty = tasksView.history
+    ? 'Nothing archived yet. Finished tasks you archive show up here.'
+    : 'No tasks yet. Ask the Director for one.';
   $('tasks').replaceChildren(
-    ...(tasks.length ? tasks.map(renderTask) : [h('div', { class: 'empty' }, 'No tasks yet. Ask the Director for one.')]),
+    toolbar,
+    ...(shown.length ? shown.map(tasksView.history ? renderArchived : renderTask) : [h('div', { class: 'empty' }, empty)]),
   );
+  $('tasks-count').textContent = current.length ? String(current.length) : '';
+}
+
+/** An archived task: one line, expandable to the full task. */
+function renderArchived(task) {
+  const steps = [...state.steps.values()].filter((s) => s.taskId === task.id);
+  const cost = steps.reduce((sum, s) => sum + s.costUsd, 0);
+  return h('details', { class: 'archived' },
+    h('summary', {},
+      h('span', { class: `badge s-${task.status}` }, TASK_STATUS[task.status]),
+      h('span', { class: 'archived-title' }, task.title),
+      h('span', { class: 'task-meta' }, `${baseName(task.repo)} · ${money(cost)} · archived ${new Date(task.archivedAt).toLocaleString()}`)),
+    renderTask(task));
+}
+
+async function archiveFinished() {
+  const done = [...state.tasks.values()].filter(finished);
+  try {
+    await Promise.all(done.map((t) => post(`/api/tasks/${encodeURIComponent(t.id)}/archive`, {})));
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 function renderBoard() {
@@ -390,7 +402,7 @@ function openProfile(roleName) {
     class: `avatar-option${opt.id === chosen ? ' selected' : ''}`, type: 'button', role: 'radio',
     'aria-checked': opt.id === chosen ? 'true' : 'false', 'aria-label': opt.name, title: opt.name,
     onclick: () => { chosen = opt.id; drawGrid(); },
-  }, portrait(opt.id, 36, true), h('span', { class: 'avatar-name' }, opt.name))));
+  }, portrait(opt.id, 28, true), h('span', { class: 'avatar-name' }, opt.name))));
   characterList().then((ids) => {
     options = ids.map((id, i) => ({ id, name: `Character ${i + 1}` }));
     drawGrid();
@@ -423,6 +435,18 @@ function openProfile(roleName) {
   if (!$('profile').open) $('profile').showModal();
 }
 
+// ── Collapsible sections ────────────────────────────────────────────────────
+
+for (const fold of document.querySelectorAll('details.fold')) {
+  try {
+    const saved = localStorage.getItem(`fold-${fold.id}`);
+    if (saved !== null) fold.open = saved === '1';
+  } catch { /* no storage */ }
+  fold.addEventListener('toggle', () => {
+    try { localStorage.setItem(`fold-${fold.id}`, fold.open ? '1' : '0'); } catch { /* no storage */ }
+  });
+}
+
 // ── Chat ────────────────────────────────────────────────────────────────────
 
 function renderChat() {
@@ -430,14 +454,14 @@ function renderChat() {
   box.replaceChildren(
     ...(state.chat.length
       ? state.chat.map((m) => m.from === 'director'
-          ? h('div', { class: 'msg-row' }, avatar(profileOf('director').avatar, 26), h('div', { class: 'msg director' }, m.text))
+          ? h('div', { class: 'msg-row' }, avatar(profileOf('director').avatar, 20), h('div', { class: 'msg director' }, m.text))
           : h('div', { class: 'msg user' }, m.text))
       : [h('div', { class: 'empty' }, 'Pick a project and tell the Director what you need.')]),
   );
   box.scrollTop = box.scrollHeight;
   $('typing').hidden = !state.directorBusy;
   const director = profileOf('director');
-  $('director-head').replaceChildren(avatar(director.avatar, 26), h('h2', {}, 'Director'));
+  $('director-head').replaceChildren(avatar(director.avatar, 20), h('h2', {}, 'Director'));
 }
 
 function savedProject() {
@@ -718,10 +742,7 @@ async function loadState() {
   renderChat();
   renderBoard();
   if (!office) {
-    office = mountOffice($('office-scene'), {
-      onAgentClick: (role) => openProfile(role),
-      onAgentHover: (role, evt) => showAgentTip(role, evt),
-    });
+    office = mountOffice($('office-scene'));
   }
   updateOffice();
 }

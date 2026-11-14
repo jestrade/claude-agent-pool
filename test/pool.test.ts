@@ -257,3 +257,20 @@ test('after a restart, a running task is interrupted and can be resumed', async 
   second.resumeTask(task.id);
   assert.equal((await second.scheduler.whenFinished(task.id)).status, 'done');
 });
+
+test('archiving: finished tasks go to the history and come back; running ones cannot', async () => {
+  const pool = createPool({ root: ROOT, dbFile: ':memory:', run: async () => { await sleep(5); return ok('x'); } });
+  const task = pool.createTask({ repo: '/tmp', prompt: 'something small', gates: ['spec'], inPlace: true });
+  await sleep(60); // waits for the spec approval, so the task is still running
+  assert.throws(() => pool.archiveTask(task.id, true), /running task cannot be archived/);
+  pool.cancelTask(task.id);
+  const seen: boolean[] = [];
+  pool.scheduler.on('task', (t) => seen.push(Boolean(t.archivedAt)));
+  pool.archiveTask(task.id, true);
+  assert.ok(pool.scheduler.tasks.get(task.id)!.archivedAt);
+  assert.ok(!describeState(pool, null).includes('something small'), 'the Director does not list archived tasks');
+  pool.archiveTask(task.id, false);
+  assert.equal(pool.scheduler.tasks.get(task.id)!.archivedAt, undefined);
+  assert.deepEqual(seen, [true, false], 'each change is announced, so the board updates');
+  assert.throws(() => pool.archiveTask('nope', true), /Unknown task/);
+});

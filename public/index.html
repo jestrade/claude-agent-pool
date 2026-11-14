@@ -43,12 +43,15 @@
       <h2>Office</h2>
       <div class="office" id="office">
         <div class="office-scene" id="office-scene"></div>
-        <div class="office-tip" id="office-tip" hidden></div>
       </div>
-      <h2>Agents</h2>
-      <div class="agents" id="agents"></div>
-      <h2>Tasks</h2>
-      <div class="tasks" id="tasks"></div>
+      <details class="fold" id="fold-agents" open>
+        <summary><h2>Agents</h2></summary>
+        <div class="agents" id="agents"></div>
+      </details>
+      <details class="fold" id="fold-tasks" open>
+        <summary><h2>Tasks <span class="count" id="tasks-count"></span></h2></summary>
+        <div class="tasks" id="tasks"></div>
+      </details>
     </section>
   </main>
 

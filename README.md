@@ -77,7 +77,7 @@ The board shows a pixel-art office where every agent has a desk.
 | **!** bubble | Needs your approval |
 | **…** bubble | Waiting for another agent |
 | **✓** or **✗** bubble | Just finished or failed |
-| Wandering or on the sofa | Free |
+| Free time | Free: makes coffee, waters the plants, watches TV or reads on the sofa, reads at the bookshelf, chats with a colleague, or rests at the desk; it walks only between activities |
 | Director with **♪** or **?** | Speaking or listening to you |
 
 Hover a character to see what it is doing; click it to change its name, description and character. The art comes from [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents) (MIT), based on Metro City by JIK-A-4; characters are generated with `scripts/build-pixel-assets.mjs` (see `public/office/NOTICE.md`).

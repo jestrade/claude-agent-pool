@@ -61,7 +61,7 @@ export function describeState(pool: Pool, activeProject: string | null): string 
   const who = (step: Step) => `${profiles[step.role]?.name ?? step.title} (${step.title})`;
   lines.push(`Your name: ${profiles.director?.name ?? 'Director'}. Refer to the agents by name.`);
 
-  const tasks = [...scheduler.tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
+  const tasks = [...scheduler.tasks.values()].filter((t) => !t.archivedAt).sort((a, b) => b.createdAt - a.createdAt);
   const shown = [...tasks.filter((t) => t.status === 'active'), ...tasks.filter((t) => t.status !== 'active').slice(0, 3)];
   if (shown.length === 0) lines.push('\nThere are no tasks.');
 

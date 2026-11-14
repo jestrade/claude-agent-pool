@@ -64,6 +64,8 @@ export interface Pool {
   maxConcurrency: number;
   createTask(input: NewTask): Task;
   cancelTask(taskId: string): void;
+  /** Moves a finished task to the history, or back to the board. */
+  archiveTask(taskId: string, archived: boolean): void;
   /** Resumes a cancelled, failed or interrupted task, keeping the finished work. */
   resumeTask(taskId: string): void;
   /**
@@ -180,6 +182,15 @@ export function createPool(opts: PoolOptions): Pool {
 
     cancelTask(taskId) {
       pool.scheduler.cancel(taskId);
+    },
+
+    archiveTask(taskId, archived) {
+      const task = pool.scheduler.tasks.get(taskId);
+      if (!task) throw new Error(`Unknown task: ${taskId}`);
+      if (archived && task.status === 'active') throw new Error('A running task cannot be archived. Cancel it first.');
+      if (archived) task.archivedAt = Date.now();
+      else delete task.archivedAt;
+      pool.scheduler.emit('task', task);
     },
 
     resumeTask(taskId) {

@@ -265,11 +265,12 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     return json(res, 200, { ok: true });
   }
 
-  const taskAction = /^\/api\/tasks\/([^/]+)\/(cancel|resume)$/.exec(pathname);
+  const taskAction = /^\/api\/tasks\/([^/]+)\/(cancel|resume|archive|unarchive)$/.exec(pathname);
   if (taskAction) {
     const id = decodeURIComponent(taskAction[1]!);
     if (taskAction[2] === 'cancel') pool.cancelTask(id);
-    else pool.resumeTask(id);
+    else if (taskAction[2] === 'resume') pool.resumeTask(id);
+    else pool.archiveTask(id, taskAction[2] === 'archive');
     return json(res, 200, { ok: true });
   }
 

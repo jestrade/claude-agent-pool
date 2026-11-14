@@ -92,6 +92,8 @@ export interface Task {
   /** URL of the pull request, once published. */
   prUrl?: string;
   source?: TaskSource;
+  /** When the user archived the task (finished tasks only); archived tasks live in the history. */
+  archivedAt?: number;
 }
 
 export interface StepResult {
