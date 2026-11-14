@@ -25,7 +25,8 @@
         <div class="project-row">
           <label for="project">Project</label>
           <select id="project"></select>
-          <button type="button" class="ghost" id="add-project">Add…</button>
+          <button type="button" class="ghost" id="new-project" title="Create a folder with a local git repository">New…</button>
+          <button type="button" class="ghost" id="add-project" title="Add a repository from another folder">Add…</button>
         </div>
         <textarea id="input" rows="3" placeholder="Describe a task or ask what the team is doing…" required></textarea>
         <div class="composer-foot">
@@ -53,6 +54,10 @@
 
   <dialog id="detail">
     <div id="detail-body"></div>
+  </dialog>
+
+  <dialog id="project-dialog">
+    <div id="project-body"></div>
   </dialog>
 
   <dialog id="profile">

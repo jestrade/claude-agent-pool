@@ -68,7 +68,7 @@ export function defaultWorktreesDir(projectRoot: string): string {
   const fromEnv = process.env.AGENTS_POOL_WORKTREES;
   if (fromEnv) return resolve(fromEnv);
   const local = join(projectRoot, 'data', 'worktrees');
-  return hasBlockedPathSegment(local) ? '/Users/Shared/agents-pool/worktrees' : local;
+  return hasBlockedPathSegment(local) ? '/Users/Shared/agent-pool/worktrees' : local;
 }
 
 /**

@@ -31,7 +31,7 @@ export type AgentFn = (opts: RunClaudeOptions) => Promise<StepResult>;
 export type PublishFn = (task: Task, title: string, body: string) => string;
 
 export interface PoolOptions {
-  /** The agents-pool project folder (where roles/ and data/ live). */
+  /** The agent-pool project folder (where roles/ and data/ live). */
   root: string;
   maxConcurrency?: number;
   maxRounds?: number;

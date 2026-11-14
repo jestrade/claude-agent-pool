@@ -211,6 +211,8 @@ dialog {
 }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 #profile { width: min(560px, 94vw); }
+#project-dialog { width: min(460px, 94vw); }
+#project-body { padding: 16px 18px; }
 #profile-body { padding: 16px 18px; }
 .profile-form { display: flex; flex-direction: column; gap: 8px; }
 .profile-form label, .avatar-label { font-size: 12px; color: var(--muted); margin-top: 4px; }
@@ -247,3 +249,5 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
   .layout { grid-template-columns: 1fr; }
   .chat { border-right: 0; border-bottom: 1px solid var(--line); max-height: 60vh; }
 }
+
+.form-error { color: var(--failed); font-size: 13px; margin-top: 4px; }

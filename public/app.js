@@ -63,7 +63,8 @@ const LIVE = ['running', 'awaiting_approval', 'waiting', 'queued'];
 const money = (n) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
 const baseName = (p) => p.split('/').filter(Boolean).pop() ?? p;
 const profileOf = (role) => state.profiles[role] ?? { name: role, avatar: 'char_01', description: '' };
-const agentName = (step) => profileOf(step.role).name;
+const roleTitle = (role) => state.roles.find((r) => r.name === role)?.title ?? role;
+const agentName = (step) => roleTitle(step.role);
 
 function elapsed(from, to = Date.now()) {
   const s = Math.max(0, Math.round((to - from) / 1000));
@@ -123,7 +124,7 @@ function topStepOf(roleName) {
 /** What each agent does in the office, from the pool's state. */
 function officeViewFor(roleName) {
   const profile = profileOf(roleName);
-  const view = { character: profile.avatar, name: profile.name, mode: 'idle', bubble: null };
+  const view = { character: profile.avatar, name: roleTitle(roleName), mode: 'idle', bubble: null };
   if (roleName === 'director') {
     if (voiceState.speaking) view.mode = 'speaking';
     else if (voiceState.listening) view.mode = 'listening';
@@ -160,7 +161,7 @@ function agentSummary(roleName) {
       detail = top.status === 'running' && top.lastActivity ? top.lastActivity : state.tasks.get(top.taskId)?.title ?? '';
     }
   }
-  return { name: profile.name, role: role?.title ?? roleName, status, detail };
+  return { name: role?.title ?? roleName, status, detail };
 }
 
 function showAgentTip(roleName, evt) {
@@ -171,7 +172,7 @@ function showAgentTip(roleName, evt) {
   }
   const info = agentSummary(roleName);
   tip.replaceChildren(
-    h('div', { class: 'tip-name' }, `${info.name} · ${info.role}`),
+    h('div', { class: 'tip-name' }, info.name),
     h('div', { class: 'tip-status' }, info.status),
     info.detail ? h('div', { class: 'tip-detail' }, info.detail) : null,
     h('div', { class: 'tip-hint' }, 'Click to change their character'),
@@ -219,12 +220,11 @@ function renderAgents() {
     return h('div', { class: `agent ${status ? `s-${status}` : ''}` },
       h('div', { class: 'agent-head' },
         h('button', {
-          class: 'avatar-button', type: 'button', title: `Change ${profile.name}'s name and character`,
-          'aria-label': `Edit ${profile.name}`, onclick: () => openProfile(role.name),
+          class: 'avatar-button', type: 'button', title: `Change the ${role.title}'s name and character`,
+          'aria-label': `Edit the ${role.title}`, onclick: () => openProfile(role.name),
         }, avatar(profile.avatar, 34)),
         h('div', { class: 'agent-id' },
-          h('div', { class: 'agent-name' }, profile.name),
-          h('div', { class: 'agent-role' }, role.title)),
+          h('div', { class: 'agent-name' }, role.title)),
         h('span', { class: 'badge' }, status ? STATUS[status] : 'Free')),
       h('div', { class: 'agent-desc' }, profile.description),
       role.skills?.length || role.missingSkills?.length
@@ -437,7 +437,7 @@ function renderChat() {
   box.scrollTop = box.scrollHeight;
   $('typing').hidden = !state.directorBusy;
   const director = profileOf('director');
-  $('director-head').replaceChildren(avatar(director.avatar, 26), h('h2', {}, `${director.name} · Director`));
+  $('director-head').replaceChildren(avatar(director.avatar, 26), h('h2', {}, 'Director'));
 }
 
 function savedProject() {
@@ -448,7 +448,7 @@ function renderProjects() {
   const select = $('project');
   const current = select.value || savedProject();
   select.replaceChildren(
-    h('option', { value: '' }, state.projects.length ? 'No project' : 'Add a project'),
+    h('option', { value: '' }, state.projects.length ? 'No project' : 'Create or add a project'),
     ...state.projects.map((p) => h('option', { value: p, title: p }, baseName(p))),
   );
   if (state.projects.includes(current)) select.value = current;
@@ -458,19 +458,71 @@ $('project').addEventListener('change', (e) => {
   try { localStorage.setItem('project', e.target.value); } catch { /* no storage */ }
 });
 
-$('add-project').addEventListener('click', async () => {
-  const path = prompt('Full path of the local repository (it needs at least one commit):');
-  if (!path) return;
+function selectProject(path) {
+  if (!state.projects.includes(path)) state.projects.push(path);
+  renderProjects();
+  $('project').value = path;
+  $('project').dispatchEvent(new Event('change'));
+}
+
+// Picks up repositories created outside the board whenever the list is opened.
+$('project').addEventListener('focus', async () => {
   try {
-    const { path: added } = await post('/api/projects', { path });
-    if (!state.projects.includes(added)) state.projects.push(added);
+    const { projects } = await (await fetch('/api/projects')).json();
+    if (projects.join('\n') === state.projects.join('\n')) return;
+    const current = $('project').value;
+    state.projects = projects;
     renderProjects();
-    $('project').value = added;
-    $('project').dispatchEvent(new Event('change'));
-  } catch (err) {
-    alert(err.message);
-  }
+    if (projects.includes(current)) $('project').value = current;
+  } catch { /* keeps the current list */ }
 });
+
+/** Dialog to create a project or add an existing repository, with errors shown inline. */
+function openProjectDialog(mode) {
+  const creating = mode === 'new';
+  const field = h('input', {
+    type: 'text', id: 'project-field', required: true, autocomplete: 'off', spellcheck: false,
+    maxlength: creating ? 64 : 500,
+    placeholder: creating ? 'my-new-app' : '/Users/you/code/my-repo',
+  });
+  const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
+  const submit = h('button', { type: 'submit' }, creating ? 'Create' : 'Add');
+  const form = h('form', {
+    class: 'profile-form',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      error.hidden = true;
+      submit.disabled = true;
+      try {
+        const { path } = creating
+          ? await post('/api/projects/create', { name: field.value.trim() })
+          : await post('/api/projects', { path: field.value.trim() });
+        $('project-dialog').close();
+        selectProject(path);
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+        submit.disabled = false;
+        field.focus();
+      }
+    },
+  },
+    h('div', { class: 'detail-head' },
+      h('h3', {}, creating ? 'New project' : 'Add an existing repository'),
+      h('button', { class: 'ghost', type: 'button', onclick: () => $('project-dialog').close() }, 'Close')),
+    h('div', { class: 'detail-meta' }, creating
+      ? `Creates a folder in ${state.projectsDir ?? 'your projects folder'} with a local git repository (branch main, first commit). No remote is created.`
+      : 'Full path of a git repository in another folder. It needs at least one commit.'),
+    h('label', { for: 'project-field' }, creating ? 'Project name' : 'Repository path'), field,
+    error,
+    h('div', { class: 'approval-buttons' }, submit));
+  $('project-body').replaceChildren(form);
+  if (!$('project-dialog').open) $('project-dialog').showModal();
+  field.focus();
+}
+
+$('new-project').addEventListener('click', () => openProjectDialog('new'));
+$('add-project').addEventListener('click', () => openProjectDialog('add'));
 
 $('composer').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -656,7 +708,7 @@ async function loadState() {
   state.tasks = new Map(data.tasks.map((t) => [t.id, t]));
   state.steps = new Map(data.steps.map((s) => [s.id, s]));
   Object.assign(state, {
-    clickUp: data.clickUp,
+    clickUp: data.clickUp, projectsDir: data.projectsDir,
     roles: data.roles, profiles: data.profiles, chat: data.chat, projects: data.projects,
     limits: data.limits, maxConcurrency: data.maxConcurrency, directorBusy: data.directorBusy,
   });

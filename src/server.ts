@@ -2,17 +2,21 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createAccess, loadToken } from './access.ts';
 import { ClickUpSync, clickUpConfigFromEnv } from './clickup.ts';
 import type { ChatMessage } from './db.ts';
 import { askDirector, type DirectorAction } from './director.ts';
 import { notify } from './notify.ts';
+import { createProject, discoverRepos, projectsDirs } from './projects.ts';
 import { createPool } from './pool.ts';
 import type { Step, Task } from './types.ts';
 import { assertGitRepo } from './workspace.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT ?? 4317);
-const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
+const REMOTE_HOSTS = (process.env.AGENTS_POOL_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
+const TOKEN = REMOTE_HOSTS.length ? loadToken(join(ROOT, 'data', 'remote-token')) : null;
+const checkAccess = createAccess({ port: PORT, allowedHosts: REMOTE_HOSTS, token: TOKEN });
 
 const STATIC: Record<string, [file: string, type: string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -25,6 +29,8 @@ const STATIC: Record<string, [file: string, type: string]> = {
 const OFFICE_DIR = join(ROOT, 'public', 'office');
 const OFFICE_FILE = /^\/office\/(?:(characters|floors|walls|furniture)\/)?([a-z0-9][a-z0-9_-]*\.(png|json))$/i;
 
+const PROJECT_DIRS = projectsDirs(dirname(ROOT));
+
 const DEFAULT_REJECTION = 'The user asked for it to be redone.';
 
 const pool = createPool({
@@ -32,6 +38,13 @@ const pool = createPool({
   maxConcurrency: Number(process.env.AGENTS_POOL_CONCURRENCY ?? 3),
 });
 const { scheduler, store } = pool;
+
+/** Registered projects plus the repositories found in the projects folders. */
+function allProjects(): string[] {
+  const registered = store.projects();
+  const found = discoverRepos(PROJECT_DIRS).filter((p) => !registered.includes(p));
+  return [...registered, ...found].sort((a, b) => a.localeCompare(b));
+}
 
 // ── Live events to the browser (Server-Sent Events) ─────────────────────────
 
@@ -152,7 +165,8 @@ function snapshot() {
     })),
     profiles: pool.profiles(),
     chat: store.chat(),
-    projects: store.projects(),
+    projects: allProjects(),
+    projectsDir: PROJECT_DIRS[0],
     limits: pool.limits,
     maxConcurrency: pool.maxConcurrency,
     directorBusy,
@@ -177,13 +191,6 @@ async function readJson(req: IncomingMessage): Promise<any> {
   return JSON.parse(raw || '{}');
 }
 
-/** Only requests made from the local page itself are accepted, never from other websites. */
-function isLocalRequest(req: IncomingMessage): boolean {
-  if (!HOSTS.has(String(req.headers.host))) return false;
-  const origin = req.headers.origin;
-  return !origin || origin === `http://${req.headers.host}`;
-}
-
 async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
   const { pathname } = url;
@@ -204,6 +211,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
       res.end(file);
       return;
     }
+    if (pathname === '/api/projects') return json(res, 200, { projects: allProjects() });
     if (pathname === '/api/state') return json(res, 200, snapshot());
     if (pathname === '/api/events') {
       res.writeHead(200, {
@@ -225,7 +233,8 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (pathname === '/api/chat') {
     const text = String(body.text ?? '').trim();
     if (!text) return json(res, 400, { error: 'Empty message' });
-    const project = typeof body.project === 'string' && store.projects().includes(body.project) ? body.project : null;
+    const project = typeof body.project === 'string' && allProjects().includes(body.project) ? body.project : null;
+    if (project) store.addProject(project);
     handleChat(text, project);
     return json(res, 202, { ok: true });
   }
@@ -233,7 +242,14 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (pathname === '/api/projects') {
     const path = assertGitRepo(String(body.path ?? '').trim());
     store.addProject(path);
-    broadcast({ type: 'projects', projects: store.projects() });
+    broadcast({ type: 'projects', projects: allProjects() });
+    return json(res, 200, { path });
+  }
+
+  if (pathname === '/api/projects/create') {
+    const path = createProject(PROJECT_DIRS[0]!, String(body.name ?? '').trim());
+    store.addProject(path);
+    broadcast({ type: 'projects', projects: allProjects() });
     return json(res, 200, { path });
   }
 
@@ -269,7 +285,14 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
 }
 
 const server = createServer((req, res) => {
-  if (!isLocalRequest(req)) return json(res, 403, { error: 'Only local access is allowed' });
+  const access = checkAccess(req);
+  if (!access.ok) return json(res, access.status, { error: access.message });
+  if (access.setCookie) res.setHeader('set-cookie', access.setCookie);
+  if (access.redirect) {
+    res.writeHead(303, { location: access.redirect, 'cache-control': 'no-store' });
+    res.end();
+    return;
+  }
   route(req, res).catch((err: unknown) => {
     if (!res.headersSent) json(res, 400, { error: err instanceof Error ? err.message : String(err) });
     else res.end();
@@ -283,6 +306,7 @@ setInterval(() => {
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Agent pool at http://localhost:${PORT}`);
+  if (TOKEN) console.log(`Remote access: ${REMOTE_HOSTS.map((h) => `https://${h}/?token=${TOKEN}`).join('  ')}`);
   if (clickUp) {
     clickUp.start();
     console.log(`ClickUp: watching list ${clickUpConfig!.listId} (tag "${clickUpConfig!.tag}")`);

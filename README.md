@@ -18,7 +18,7 @@ npm install
 npm start            # board at http://localhost:4317
 ```
 
-On the board: add a project (the repository path), select it and ask the Director for the task. You can also start a task from the terminal:
+On the board: pick a project and ask the Director for the task. The list shows the git repositories found in your projects folder (the folder that contains this one, or the folders in `AGENTS_POOL_PROJECTS_DIRS`, comma-separated; only repositories with at least one commit). **New…** creates a folder there with a local git repository (branch `main`, first commit) and no remote; **Add…** registers a repository from any other folder. You can also start a task from the terminal:
 
 ```bash
 npm run task -- --repo /path/to/repo "task description"
@@ -82,6 +82,26 @@ The board shows a pixel-art office where every agent has a desk.
 
 Hover a character to see what it is doing; click it to change its name, description and character. The art comes from [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents) (MIT), based on Metro City by JIK-A-4; characters are generated with `scripts/build-pixel-assets.mjs` (see `public/office/NOTICE.md`).
 
+## Remote access (Tailscale)
+
+To use the board from your phone or another computer, publish it on your private Tailscale network. Nothing becomes public: only devices signed in to your tailnet can reach it.
+
+1. Install [Tailscale](https://tailscale.com/download) on this Mac and on the device you will use, and sign in to the same account.
+2. In the Tailscale admin console, enable MagicDNS and HTTPS certificates (DNS → HTTPS Certificates).
+3. Run:
+
+```bash
+npm run remote
+```
+
+It starts the pool, publishes it with `tailscale serve`, and prints a link like `https://<your-mac>.<tailnet>.ts.net/?token=…`. Open that link once on the remote device: it stores a cookie and drops the token from the address. Stopping the command (Ctrl+C) also stops publishing.
+
+- The server still listens only on `127.0.0.1`; Tailscale forwards to it.
+- Remote requests must carry the token (generated once in `data/remote-token`, or set `AGENTS_POOL_TOKEN`, at least 16 characters). Delete the file to issue a new one.
+- Voice needs HTTPS, which `tailscale serve` provides.
+- This Mac must stay on and awake. Agents run here, with your Claude Code session.
+- To allow other host names yourself, set `AGENTS_POOL_ALLOWED_HOSTS` (comma-separated) before `npm start`.
+
 ## ClickUp
 
 With these variables, the server watches a ClickUp list and creates in the pool the tasks that carry the tag. It comments in ClickUp when it picks a task up, when a step needs approval and when the task finishes or fails.
@@ -109,14 +129,16 @@ With these variables, the server watches a ClickUp list and creates in the pool 
 | `src/director.ts` | The conversational Director |
 | `src/clickup.ts`, `src/notify.ts` | ClickUp integration and system notifications |
 | `src/server.ts` | Local server and live events |
+| `src/projects.ts` | Finds your repositories and creates new local projects |
+| `src/access.ts`, `scripts/remote.mjs` | Remote access control (token) and the Tailscale launcher |
 | `public/` | Web board; `public/office.js` is the office engine and `public/office/` its art |
 | `data/` | Local database and built skills (not versioned) |
 
 ## Notes
 
-- If your home folder ends in a dot or a space, Claude Code blocks automatic edits under it; working copies are then created in `/Users/Shared/agents-pool/worktrees` (set `AGENTS_POOL_WORKTREES` to change it).
+- If your home folder ends in a dot or a space, Claude Code blocks automatic edits under it; working copies are then created in `/Users/Shared/agent-pool/worktrees` (set `AGENTS_POOL_WORKTREES` to change it).
 - The cost shown is a dollar equivalent; with a subscription nothing is charged, but it counts against your plan limit.
-- The server only accepts local connections.
+- The server only accepts local connections unless you enable remote access (see above).
 
 ## Tests
 
