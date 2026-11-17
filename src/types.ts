@@ -18,8 +18,8 @@ export type StepStatus =
   | 'skipped';
 
 /** interrupted: the server stopped while the task was running; it can be resumed. */
-/** What a task delivers: code changes (a pull request) or a dashboard (a Claude artifact). */
-export type TaskKind = 'code' | 'dashboard';
+/** What a task delivers: code changes (a pull request), a dashboard (a Claude artifact) or a written proposal. */
+export type TaskKind = 'code' | 'dashboard' | 'advisory';
 
 export type TaskStatus = 'active' | 'done' | 'failed' | 'cancelled' | 'interrupted';
 
@@ -97,10 +97,12 @@ export interface Task {
   source?: TaskSource;
   /** What the task delivers. Tasks without it are code tasks. */
   kind?: TaskKind;
-  /** Dashboard tasks: the names of the data sources copied into the task folder (`sources/`). */
+  /** Dashboard and advisory tasks: the names of the files copied into the task folder (`sources/`). */
   sources?: string[];
   /** Dashboard tasks: the link of the published artifact. */
   artifactUrl?: string;
+  /** Advisory tasks: where the final document was saved. */
+  documentPath?: string;
   /** When the user archived the task (finished tasks only); archived tasks live in the history. */
   archivedAt?: number;
 }

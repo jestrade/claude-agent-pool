@@ -57,7 +57,7 @@ const TASK_STATUS = {
 const RESUMABLE = ['failed', 'cancelled', 'interrupted'];
 // PARTS: the parallel parts of the development, when the Architect split it.
 const GRAPH = [
-  ['triage'], ['spec'], ['research'], ['tech_design', 'visual_design'], 'PARTS', ['dev'],
+  ['triage'], ['spec'], ['research'], ['tech_design', 'visual_design'], ['process', 'metrics'], 'PARTS', ['dev'],
   ['tests', 'review', 'security'], ['docs'], ['integration'],
 ];
 const LIVE = ['running', 'awaiting_approval', 'waiting', 'queued'];
@@ -268,9 +268,10 @@ function renderTask(task) {
     columns.push(h('div', { class: 'col' }, nodes.map(renderNode)));
   }
   const skipped = steps.filter((s) => s.status === 'skipped').map(agentName);
-  const meta = [task.kind === 'dashboard' ? 'dashboard' : `${baseName(task.repo)}`, `priority ${task.priority}`, `equivalent cost ${money(cost)}`];
+  const meta = [task.kind === 'dashboard' || task.kind === 'advisory' ? task.kind : `${baseName(task.repo)}`, `priority ${task.priority}`, `equivalent cost ${money(cost)}`];
   if (task.branch) meta.push(`branch ${task.branch}`);
-  if (task.kind === 'dashboard' && task.sources?.length) meta.push(`data: ${task.sources.join(', ')}`);
+  if (task.kind && task.kind !== 'code' && task.sources?.length) meta.push(`files: ${task.sources.join(', ')}`);
+  if (task.documentPath) meta.push(`document ${task.documentPath}`);
   return h('article', { class: 'task' },
     h('div', { class: 'task-head' },
       h('div', {},
@@ -292,7 +293,7 @@ function renderTask(task) {
             ? h('button', { class: 'ghost small-btn', type: 'button', title: 'Move to the history', onclick: () => taskAction(task, 'archive') }, 'Archive')
             : null,
         h('span', { class: `badge s-${task.status}` }, TASK_STATUS[task.status]))),
-    task.status === 'done' && !task.prUrl && !task.artifactUrl && task.kind !== 'dashboard'
+    task.status === 'done' && !task.prUrl && !task.artifactUrl && (task.kind ?? 'code') === 'code'
       ? h('div', { class: 'task-meta' }, task.branch ? `Changes on branch ${task.branch}, in ${task.workdir}` : `Changes in ${task.workdir}`)
       : null,
     task.error ? h('div', { class: 'task-error' }, task.error) : null,
@@ -408,14 +409,16 @@ function renderDetail() {
       publishing
         ? h('div', { class: 'detail-meta' }, task.kind === 'dashboard'
             ? 'Approving publishes the page as a Claude artifact. It is private to you until you share it from claude.ai.'
-            : `Approving pushes branch ${task.branch} and opens a pull request against ${task.baseBranch ?? 'the base branch'}.`)
+            : task.kind === 'advisory'
+              ? 'Approving saves the final document as proposal.md in the task folder. Nothing is published outside.'
+              : `Approving pushes branch ${task.branch} and opens a pull request against ${task.baseBranch ?? 'the base branch'}.`)
         : null,
       feedback,
       h('div', { class: 'approval-buttons' },
         h('button', { class: 'danger', type: 'button', onclick: (e) => act('reject', e.currentTarget) },
           publishing ? 'Request changes' : 'Reject and redo'),
         h('button', { type: 'button', onclick: (e) => act('approve', e.currentTarget) },
-          publishing ? (task.kind === 'dashboard' ? 'Publish artifact' : 'Push and open pull request') : 'Approve'))));
+          publishing ? (task.kind === 'dashboard' ? 'Publish artifact' : task.kind === 'advisory' ? 'Approve and save document' : 'Push and open pull request') : 'Approve'))));
   }
   $('detail-body').replaceChildren(...body.filter(Boolean));
 }
@@ -751,7 +754,9 @@ function announceStep(step, before) {
     speak(step.key === 'integration'
       ? (state.tasks.get(step.taskId)?.kind === 'dashboard'
         ? `${agentName(step)} has a dashboard ready to publish, waiting for your approval.`
-        : `${agentName(step)} has a pull request ready for your approval.`)
+        : state.tasks.get(step.taskId)?.kind === 'advisory'
+          ? `${agentName(step)} has the final document ready for your approval.`
+          : `${agentName(step)} has a pull request ready for your approval.`)
       : `${agentName(step)} is waiting for your approval.`);
   }
 }

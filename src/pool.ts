@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openStore, type AgentProfile, type Store } from './db.ts';
 import {
@@ -158,7 +158,12 @@ export function createPool(opts: PoolOptions): Pool {
       if (!existsSync(page)) throw new Error(`There is no dashboard to publish: ${page} does not exist.`);
       const result = await agent({
         cwd: task.workdir,
-        role: withPreset(roles.get('publisher')!, 'publish'),
+        // The Publisher's own prompt says it publishes nothing: this session has its own instructions.
+        role: {
+          ...withPreset(roles.get('publisher')!, 'publish'),
+          systemPrompt: 'You publish one finished HTML page as a Claude artifact by calling the Artifact tool. ' +
+            'The user has already approved the publication. Call the tool; do not describe the page or answer with a summary.',
+        },
         model: 'haiku',
         effort: 'low',
         onRateLimit: (limits) => pool.events.emit('limits', limits),
@@ -170,9 +175,51 @@ export function createPool(opts: PoolOptions): Pool {
       });
       if (!result.ok) throw new Error(result.error ?? 'Publishing the artifact failed.');
       const url = /https:\/\/claude\.ai\/\S+/.exec(result.output)?.[0]?.replace(/[)>.,`]+$/, '');
-      if (!url) throw new Error(`The artifact was not published: ${result.output.trim().slice(0, 300) || 'no answer'}`);
+      if (!url) {
+        const hint = /not available|no artifact tool|isn't available/i.test(result.output)
+          ? ' (Claude Code only offers Artifact when the server is started from the Claude desktop app; see the README)'
+          : '';
+        throw new Error(`The artifact was not published${hint}: ${result.output.trim().slice(0, 300) || 'no answer'}`);
+      }
       return url;
     });
+
+  /**
+   * What approving the last step does for each kind of task: the external action
+   * (push and pull request, publish the artifact, save the document), recorded on
+   * the task. May be asynchronous.
+   */
+  type Closer = (task: Task, step: Step) => void | Promise<void>;
+  const closers: Record<TaskKind, Closer> = {
+    code(task, step) {
+      if (task.baseBranch && commitsAhead(task.workdir, task.baseBranch) === 0 && !opts.publish) {
+        return; // The Integrator found nothing to commit: there is nothing to publish.
+      }
+      const { title, body } = parsePullRequest(step.output, task.title);
+      const url = publish(task, title, body);
+      task.prUrl = url;
+      step.output = `${step.output.trim()}\n\nPull request: ${url}`;
+    },
+
+    dashboard(task, step) {
+      if (/^\s*`?PROBLEM:/i.test(step.output)) {
+        throw new Error('The Publisher found a problem with the page. Reject this step with what to change.');
+      }
+      const { title, body } = parsePullRequest(step.output, task.title);
+      const description = body.split('\n').find((l) => l.trim() && !l.startsWith('-')) ?? task.title;
+      return publishArtifact(task, title, description.replace(/^[#*\s]+/, '').trim()).then((url) => {
+        task.artifactUrl = url;
+        step.output = `${step.output.trim()}\n\nArtifact: ${url}`;
+      });
+    },
+
+    advisory(task, step) {
+      const file = join(task.workdir, 'proposal.md');
+      writeFileSync(file, `${step.output.trim()}\n`);
+      task.documentPath = file;
+      step.output = `${step.output.trim()}\n\nSaved: ${file}`;
+    },
+  };
 
   const pool: Pool = {
     roles,
@@ -196,12 +243,12 @@ export function createPool(opts: PoolOptions): Pool {
     },
 
     createTask(input) {
-      const dashboard = input.kind === 'dashboard';
+      const folderTask = input.kind === 'dashboard' || input.kind === 'advisory'; // not a change to a repository
       const id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
       let repo = input.repo;
       let ws: { workdir: string; branch: string | null; baseBranch: string | null };
-      if (dashboard) {
-        // A dashboard is not a change to a repository: it gets a folder of its own, with a copy of the data.
+      if (folderTask) {
+        // It gets a folder of its own, with a copy of the files the user supplied.
         const workdir = join(defaultWorktreesDir(opts.root), id);
         mkdirSync(workdir, { recursive: true });
         ws = { workdir, branch: null, baseBranch: null };
@@ -219,7 +266,7 @@ export function createPool(opts: PoolOptions): Pool {
         );
       }
       let sources: string[] | undefined;
-      if (dashboard && input.sources?.length) {
+      if (folderTask && input.sources?.length) {
         try {
           sources = copySources(input.sources, ws.workdir);
         } catch (err) {
@@ -240,7 +287,7 @@ export function createPool(opts: PoolOptions): Pool {
         error: null,
         createdAt: Date.now(),
         source: input.source,
-        ...(dashboard ? { kind: 'dashboard' as const, sources } : {}),
+        ...(folderTask ? { kind: input.kind, sources } : {}),
       };
       pool.scheduler.addTask(task, buildSteps(task, roles, { gates: input.gates }));
       return task;
@@ -278,43 +325,25 @@ export function createPool(opts: PoolOptions): Pool {
       }
       const task = pool.scheduler.tasks.get(step.taskId)!;
       if (publishing.has(stepId)) throw new Error('This task is already being published');
-      if (task.kind !== 'dashboard' && task.baseBranch && commitsAhead(task.workdir, task.baseBranch) === 0 && !opts.publish) {
-        // The Integrator found nothing to commit: there is nothing to publish.
-        pool.scheduler.approve(stepId);
-        return;
-      }
       publishing.add(stepId);
-      const { title, body } = parsePullRequest(step.output, task.title);
       // On failure the step stays waiting for approval, with the problem shown, so the user can fix it and retry.
       const failed = (err: unknown): never => {
+        publishing.delete(stepId);
         pool.scheduler.note(stepId, err instanceof Error ? err.message : String(err));
         throw err;
       };
-      if (task.kind === 'dashboard') {
-        if (/^\s*`?PROBLEM:/i.test(step.output)) {
-          publishing.delete(stepId);
-          return failed(new Error('The Publisher found a problem with the page. Reject this step with what to change.'));
-        }
-        const description = body.split('\n').find((l) => l.trim() && !l.startsWith('-')) ?? task.title;
-        return publishArtifact(task, title, description.replace(/^[#*\s]+/, '').trim()).then(
-          (url) => {
-            task.artifactUrl = url;
-            step.output = `${step.output.trim()}\n\nArtifact: ${url}`;
-            pool.scheduler.approve(stepId);
-          },
-          failed,
-        ).finally(() => publishing.delete(stepId));
-      }
-      try {
-        const url = publish(task, title, body);
-        task.prUrl = url;
-        step.output = `${step.output.trim()}\n\nPull request: ${url}`;
-        pool.scheduler.approve(stepId);
-      } catch (err) {
-        failed(err);
-      } finally {
+      const finish = () => {
         publishing.delete(stepId);
+        pool.scheduler.approve(stepId);
+      };
+      let closing: void | Promise<void>;
+      try {
+        closing = closers[task.kind ?? 'code'](task, step);
+      } catch (err) {
+        return failed(err);
       }
+      if (closing) return closing.then(finish, failed);
+      finish();
     },
 
     rejectStep(stepId, feedback) {

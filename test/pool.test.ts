@@ -381,3 +381,60 @@ test('dashboard publication: a short session with the Artifact tool only, and th
   assert.match(session.prompt, /Ops View/);
   assert.equal(pool.scheduler.tasks.get(task.id)!.artifactUrl, 'https://claude.ai/artifact/xyz');
 });
+
+test('advisory task: process and metrics in parallel, the PMO Strategist combines them, the critic can send it back', async () => {
+  const context = mkdtempSync(join(tmpdir(), 'ctx-'));
+  writeFileSync(join(context, 'org.txt'), 'Projects and Services has 6 project managers.');
+  const prompts: Record<string, string[]> = {};
+  const running = new Set<string>();
+  const overlaps: string[][] = [];
+  let reviews = 0;
+  const pool = createPool({
+    root: ROOT,
+    dbFile: ':memory:',
+    agent: async (opts) => {
+      const role = opts.role.name;
+      (prompts[role] ??= []).push(opts.prompt);
+      running.add(role);
+      if (running.has('process') && running.has('metrics')) overlaps.push([...running]);
+      await sleep(15);
+      running.delete(role);
+      if (role === 'prioritizer') return ok(triage());
+      if (role === 'process') return ok('PROCESS-DESIGN');
+      if (role === 'metrics') return ok('PORTFOLIO-METRICS');
+      if (role === 'pmo') return ok(`PROPOSAL v${prompts.pmo!.length}`);
+      if (role === 'reviewer') return ok(++reviews === 1 ? REJECTED('assumption stated as a fact') : APPROVED);
+      if (role === 'documenter') return ok('# Final proposal\n\nSummary.');
+      return ok(role);
+    },
+  });
+  const task = pool.createTask({ repo: '', prompt: 'how should the project office work?', kind: 'advisory', sources: [join(context, 'org.txt')] });
+  assert.deepEqual(pool.scheduler.stepsOf(task.id).map((s) => `${s.key}:${s.role}`), [
+    'triage:prioritizer', 'spec:analyst', 'research:researcher', 'process:process', 'metrics:metrics',
+    'dev:pmo', 'review:reviewer', 'integration:documenter',
+  ]);
+  const integration = pool.scheduler.steps.get(stepId(task.id, 'integration'))!;
+  for (let i = 0; i < 300 && integration.status !== 'awaiting_approval'; i++) await sleep(10);
+  assert.equal(integration.status, 'awaiting_approval');
+  assert.ok(overlaps.length > 0, 'process and metrics worked at the same time');
+  assert.match(prompts.pmo![0]!, /PROCESS-DESIGN/);
+  assert.match(prompts.pmo![0]!, /PORTFOLIO-METRICS/);
+  assert.match(prompts.analyst![0]!, /org\.txt/, 'the context files are listed');
+  assert.equal(prompts.pmo!.length, 2, 'the proposal was redone after the critic rejected it');
+  assert.match(prompts.pmo![1]!, /assumption stated as a fact/);
+  assert.match(prompts.documenter![0]!, /PROPOSAL v2/, 'the final document starts from the reworked proposal');
+
+  await pool.approveStep(integration.id);
+  const saved = pool.scheduler.tasks.get(task.id)!;
+  assert.equal(readFileSync(saved.documentPath!, 'utf8'), '# Final proposal\n\nSummary.\n');
+  assert.equal(saved.status, 'done');
+  assert.equal(saved.prUrl, undefined);
+  assert.ok(describeState(pool, null).includes(`final document: ${saved.documentPath}`));
+});
+
+test('Director: an advisory action is accepted with its context files', () => {
+  const r = parseDirectorReply('Sure.\n```action\n{"type":"create_task","kind":"advisory","description":"How should the office work?","sources":["/ctx/org.pdf"]}\n```');
+  assert.deepEqual(r.action, { type: 'create_task', description: 'How should the office work?', approve_spec: false, kind: 'advisory', sources: ['/ctx/org.pdf'] });
+  const unknown = parseDirectorReply('x ```action\n{"type":"create_task","kind":"mystery","description":"y"}\n```').action;
+  assert.deepEqual(unknown, { type: 'create_task', description: 'y', approve_spec: false }, 'an unknown kind is ignored');
+});

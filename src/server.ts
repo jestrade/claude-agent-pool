@@ -104,12 +104,12 @@ function say(from: ChatMessage['from'], text: string): ChatMessage {
 async function perform(action: DirectorAction, activeProject: string | null): Promise<string | null> {
   switch (action.type) {
     case 'create_task':
-      if (action.kind === 'dashboard') {
+      if (action.kind) {
         pool.createTask({
           repo: activeProject ?? '',
           prompt: action.description,
           gates: action.approve_spec ? ['spec'] : [],
-          kind: 'dashboard',
+          kind: action.kind,
           sources: action.sources,
         });
         return null;

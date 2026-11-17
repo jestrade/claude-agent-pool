@@ -5,7 +5,7 @@ import { runClaude } from './runner.ts';
 import type { Step } from './types.ts';
 
 export type DirectorAction =
-  | { type: 'create_task'; description: string; approve_spec?: boolean; kind?: 'dashboard'; sources?: string[] }
+  | { type: 'create_task'; description: string; approve_spec?: boolean; kind?: 'dashboard' | 'advisory'; sources?: string[] }
   | { type: 'approve'; step: string }
   | { type: 'reject'; step: string; reason?: string }
   | { type: 'cancel'; task: string }
@@ -36,8 +36,8 @@ export function parseDirectorReply(output: string): { text: string; action: Dire
     const a = JSON.parse(m[1]!);
     if (a?.type === 'create_task' && typeof a.description === 'string' && a.description.trim()) {
       const action: DirectorAction = { type: 'create_task', description: a.description.trim(), approve_spec: a.approve_spec === true };
-      if (a.kind === 'dashboard') {
-        action.kind = 'dashboard';
+      if (a.kind === 'dashboard' || a.kind === 'advisory') {
+        action.kind = a.kind;
         action.sources = Array.isArray(a.sources) ? a.sources.filter((p: unknown): p is string => typeof p === 'string' && p.trim() !== '') : [];
       }
       return { text, action };
@@ -81,9 +81,10 @@ export function describeState(pool: Pool, activeProject: string | null): string 
       interrupted: 'interrupted, can be resumed',
     }[task.status];
     lines.push(`\nTask ${task.id} [${state}] priority ${task.priority}, equivalent cost $${cost.toFixed(2)}: ${task.title}`);
-    if (task.kind === 'dashboard') {
-      lines.push(`  dashboard task · data sources: ${task.sources?.join(', ') || 'none'} · page in ${task.workdir}`);
+    if (task.kind === 'dashboard' || task.kind === 'advisory') {
+      lines.push(`  ${task.kind} task · files: ${task.sources?.join(', ') || 'none'} · folder ${task.workdir}`);
       if (task.artifactUrl) lines.push(`  published artifact: ${task.artifactUrl}`);
+      if (task.documentPath) lines.push(`  final document: ${task.documentPath}`);
     } else {
       lines.push(`  repo: ${task.repo}${task.branch ? ` · branch ${task.branch} · changes in ${task.workdir}` : ''}`);
     }

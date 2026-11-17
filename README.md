@@ -59,6 +59,19 @@ triage → spec → research → Dashboard Builder → review → Publisher
 - The Publisher prepares the title, a one-sentence description and a list of the sources and caveats, then **waits for your approval**. Only when you approve, a short session with the `Artifact` tool and nothing else publishes the page as a Claude artifact, private to you until you share it. The link appears on the task.
 - Research (web pages mentioned in the task) is off unless the Prioritizer asks for it.
 
+## Advisory tasks
+
+Ask the Director for a written proposal about how to organize or improve something, for example how a project office should work: its standards, processes and indicators. Give it the context you have (organization charts, descriptions, data) as full paths of files or folders; they are copied into a folder of the task, like the data of a dashboard. No project is needed.
+
+```
+triage → spec → research → Process Designer ∥ Portfolio Analyst → PMO Strategist → review → Documenter
+```
+
+- The Product Analyst writes the goal, the assumptions and the open questions: nothing is presented as a fact the team was not told.
+- The Process Designer (lifecycle, artifacts, request flow) and the Portfolio Analyst (indicators, follow-up rhythm) work in parallel; the Prioritizer can skip either when the task does not involve it.
+- The PMO Strategist combines both with its own design of the organization into one proposal. The Code Reviewer acts as its critic; if it rejects, the proposal is redone.
+- The Documenter writes the final document and the task **waits for your approval**. Approving saves it as `proposal.md` in the task folder. Nothing is published outside.
+
 ## Agents
 
 Each role is a file in [`roles/`](roles/): the header sets name, permissions (`tools`), default model and effort, and `skills`; the body is its instructions.
@@ -139,7 +152,8 @@ With these variables, the server watches a ClickUp list and creates in the pool 
 |---|---|
 | `roles/` | Instructions, permissions, model and skills of each role |
 | `src/scheduler.ts` | Scheduler: dependencies, queue, concurrency, escalation, cancel and resume |
-| `src/pipeline.ts` | A task's steps, the Prioritizer's decision, the split into parts, rework |
+| `src/deliverables.ts` | What each kind of task delivers (code, dashboard, advisory): its steps and what they are told |
+| `src/pipeline.ts` | The Prioritizer's decision, the split into parts, rework |
 | `src/pool.ts` | Ties everything together; publishes the pull request on approval |
 | `src/runner.ts` | Starts Claude Code and reads its events |
 | `src/skills.ts` | Builds each role's skills |
@@ -165,3 +179,7 @@ With these variables, the server watches a ClickUp list and creates in the pool 
 npm test
 npm run typecheck
 ```
+
+### Publishing artifacts needs the desktop app
+
+The `Artifact` tool only exists in Claude Code sessions started from the Claude desktop app. A server started from a plain terminal cannot publish dashboards (the publication step reports that the tool is not available). Start the server (`npm run remote` or `npm start`) from the desktop app's Terminal panel instead.
