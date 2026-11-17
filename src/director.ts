@@ -5,7 +5,7 @@ import { runClaude } from './runner.ts';
 import type { Step } from './types.ts';
 
 export type DirectorAction =
-  | { type: 'create_task'; description: string; approve_spec?: boolean }
+  | { type: 'create_task'; description: string; approve_spec?: boolean; kind?: 'dashboard'; sources?: string[] }
   | { type: 'approve'; step: string }
   | { type: 'reject'; step: string; reason?: string }
   | { type: 'cancel'; task: string }
@@ -35,7 +35,12 @@ export function parseDirectorReply(output: string): { text: string; action: Dire
   try {
     const a = JSON.parse(m[1]!);
     if (a?.type === 'create_task' && typeof a.description === 'string' && a.description.trim()) {
-      return { text, action: { type: 'create_task', description: a.description.trim(), approve_spec: a.approve_spec === true } };
+      const action: DirectorAction = { type: 'create_task', description: a.description.trim(), approve_spec: a.approve_spec === true };
+      if (a.kind === 'dashboard') {
+        action.kind = 'dashboard';
+        action.sources = Array.isArray(a.sources) ? a.sources.filter((p: unknown): p is string => typeof p === 'string' && p.trim() !== '') : [];
+      }
+      return { text, action };
     }
     if ((a?.type === 'cancel' || a?.type === 'resume') && typeof a.task === 'string') {
       return { text, action: { type: a.type, task: a.task } };
@@ -76,7 +81,12 @@ export function describeState(pool: Pool, activeProject: string | null): string 
       interrupted: 'interrupted, can be resumed',
     }[task.status];
     lines.push(`\nTask ${task.id} [${state}] priority ${task.priority}, equivalent cost $${cost.toFixed(2)}: ${task.title}`);
-    lines.push(`  repo: ${task.repo}${task.branch ? ` · branch ${task.branch} · changes in ${task.workdir}` : ''}`);
+    if (task.kind === 'dashboard') {
+      lines.push(`  dashboard task · data sources: ${task.sources?.join(', ') || 'none'} · page in ${task.workdir}`);
+      if (task.artifactUrl) lines.push(`  published artifact: ${task.artifactUrl}`);
+    } else {
+      lines.push(`  repo: ${task.repo}${task.branch ? ` · branch ${task.branch} · changes in ${task.workdir}` : ''}`);
+    }
     if (task.prUrl) lines.push(`  pull request: ${task.prUrl}`);
     if (task.source) lines.push(`  from ClickUp: ${task.source.url}`);
     for (const step of steps) {

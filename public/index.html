@@ -32,6 +32,10 @@
         <div class="composer-foot">
           <span class="hint" id="hint">Enter sends · Shift+Enter new line · Alt+M microphone</span>
           <div class="send-row">
+            <select id="dictation-lang" aria-label="Dictation language" title="Language you speak when dictating">
+              <option value="en-US">English</option>
+              <option value="es-ES">Español</option>
+            </select>
             <button type="button" class="ghost mic" id="mic" aria-pressed="false">Speak</button>
             <button type="submit">Send</button>
           </div>
@@ -41,6 +45,7 @@
 
     <section class="board">
       <h2>Office</h2>
+      <div class="tabs office-tabs" id="office-tabs" role="tablist" aria-label="Office rooms"></div>
       <div class="office" id="office">
         <div class="office-scene" id="office-scene"></div>
       </div>

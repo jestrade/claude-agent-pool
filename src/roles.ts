@@ -49,10 +49,22 @@ const PRESETS = {
     permissionMode: 'default',
   },
   full: { allowedTools: FULL_TOOLS, disallowedTools: ['WebSearch', 'WebFetch'], permissionMode: 'acceptEdits' },
+  /** Reads a page and publishes it as a Claude artifact; nothing else. Used only after the user approves. */
+  publish: {
+    allowedTools: ['Read', 'Artifact'],
+    disallowedTools: ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebSearch', 'WebFetch'],
+    permissionMode: 'default',
+  },
 } as const;
 
-type Preset = keyof typeof PRESETS;
+export type Preset = keyof typeof PRESETS;
 const isPreset = (v: unknown): v is Preset => typeof v === 'string' && v in PRESETS;
+
+/** The same role with the tools of another preset (the Publisher gets `Artifact` only for the publication itself). */
+export function withPreset(role: Role, preset: Preset): Role {
+  const p = PRESETS[preset];
+  return { ...role, allowedTools: [...p.allowedTools], disallowedTools: [...p.disallowedTools], permissionMode: p.permissionMode };
+}
 
 export function parseRole(source: string, file = 'role'): Role {
   const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(source);

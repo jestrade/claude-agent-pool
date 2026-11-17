@@ -22,6 +22,7 @@ const STATIC: Record<string, [file: string, type: string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/office.js': ['office.js', 'text/javascript; charset=utf-8'],
+  '/office-rooms.js': ['office-rooms.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };
 
@@ -100,9 +101,19 @@ function say(from: ChatMessage['from'], text: string): ChatMessage {
   return message;
 }
 
-function perform(action: DirectorAction, activeProject: string | null): string | null {
+async function perform(action: DirectorAction, activeProject: string | null): Promise<string | null> {
   switch (action.type) {
     case 'create_task':
+      if (action.kind === 'dashboard') {
+        pool.createTask({
+          repo: activeProject ?? '',
+          prompt: action.description,
+          gates: action.approve_spec ? ['spec'] : [],
+          kind: 'dashboard',
+          sources: action.sources,
+        });
+        return null;
+      }
       if (!activeProject) return 'I did not create the task: pick a project first.';
       pool.createTask({
         repo: activeProject,
@@ -117,7 +128,7 @@ function perform(action: DirectorAction, activeProject: string | null): string |
       pool.resumeTask(action.task);
       return null;
     case 'approve':
-      pool.approveStep(action.step);
+      await pool.approveStep(action.step);
       return null;
     case 'reject':
       pool.rejectStep(action.step, action.reason ?? DEFAULT_REJECTION);
@@ -136,7 +147,7 @@ function handleChat(text: string, activeProject: string | null): void {
       let note: string | null = null;
       if (reply.action) {
         try {
-          note = perform(reply.action, activeProject);
+          note = await perform(reply.action, activeProject);
         } catch (err) {
           note = `I could not do it: ${err instanceof Error ? err.message : String(err)}`;
         }
@@ -277,7 +288,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const stepAction = /^\/api\/steps\/([^/]+)\/(approve|reject)$/.exec(pathname);
   if (stepAction) {
     const id = decodeURIComponent(stepAction[1]!);
-    if (stepAction[2] === 'approve') pool.approveStep(id);
+    if (stepAction[2] === 'approve') await pool.approveStep(id);
     else pool.rejectStep(id, String(body.feedback ?? '').trim() || DEFAULT_REJECTION);
     return json(res, 200, { ok: true });
   }

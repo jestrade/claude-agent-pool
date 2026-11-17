@@ -88,11 +88,14 @@ async function main(): Promise<void> {
           else scheduler.failTask(step.taskId, `You rejected the result of ${step.title}`);
           return;
         }
-        try {
-          pool.approveStep(step.id);
-        } catch (err) {
+        const failed = (err: unknown) => {
           log(`Could not publish: ${err instanceof Error ? err.message : String(err)}`);
           scheduler.approve(step.id);
+        };
+        try {
+          void Promise.resolve(pool.approveStep(step.id)).catch(failed);
+        } catch (err) {
+          failed(err);
         }
       });
     }

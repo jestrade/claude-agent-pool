@@ -6,9 +6,8 @@
 // 16 px tiles, furniture sorted by depth, and characters that walk around the
 // office with path finding.
 
-const T = 16; // tile size in art pixels
-const COLS = 27;
-const ROWS = 18; // the last row is the south wall, whose face covers the row above it
+import { COLORS, COLS, key, LOUNGE_FLOOR, ROOMS, ROWS, roomOfRole, T, WALL, WORK_FLOOR } from './office-rooms.js';
+
 const WALK_SPEED = 48; // px per second
 const WALK_FRAME = 0.15;
 const WORK_FRAME = 0.3;
@@ -23,116 +22,6 @@ const SIT = Math.round(SIT_OFFSET * CHAR_SCALE);
 // Character sheet: rows down, up, right; left is right mirrored.
 const DIR_ROW = { down: 0, up: 1, right: 2, left: 2 };
 const FRAME = { walk: [0, 1, 2, 1], type: [3, 4], read: [5, 6], seated: 7, stand: 1 };
-
-// ── Map ─────────────────────────────────────────────────────────────────────
-
-const VOID = 255;
-const WALL = 0;
-const WORK_FLOOR = 7; // floor_6.png
-const LOUNGE_FLOOR = 1; // floor_0.png
-const PARTITION = 18;
-const DOOR = [6, 7, 8];
-
-const COLORS = {
-  wall: { h: 214, s: 30, b: -100, c: -55 },
-  [WORK_FLOOR]: { h: 25, s: 48, b: -43, c: -88 },
-  [LOUNGE_FLOOR]: { h: 209, s: 39, b: -25, c: -80 },
-};
-
-function buildTiles() {
-  const tiles = [];
-  for (let r = 0; r < ROWS; r++) {
-    const row = [];
-    for (let c = 0; c < COLS; c++) {
-      let t = c < PARTITION ? WORK_FLOOR : LOUNGE_FLOOR;
-      if (r === 0) t = VOID;
-      else if (r === 1 || r === ROWS - 1 || c === 0 || c === COLS - 1) t = WALL;
-      else if (c === PARTITION && !DOOR.includes(r)) t = WALL;
-      row.push(t);
-    }
-    tiles.push(row);
-  }
-  return tiles;
-}
-const TILES = buildTiles();
-
-// Desks: top-left tile of each 3×2 desk. Three rows of four in the work room;
-// the Director's desk is in the lounge.
-const DESKS = {
-  prioritizer: [2, 3], analyst: [6, 3], researcher: [10, 3], architect: [14, 3],
-  designer: [2, 7], developer: [6, 7], tester: [10, 7], reviewer: [14, 7],
-  security: [2, 11], documenter: [6, 11], integrator: [10, 11],
-  director: [21, 3],
-};
-
-// Furniture: [image, col, row, width in tiles, height in tiles, options]
-// Each drawing sits on the bottom edge of its footprint. `wall`: hangs on the
-// wall (does not block the way). `over`: sits on another piece (drawn on top).
-const FURNITURE = [
-  ['DOUBLE_BOOKSHELF', 2, 0, 2, 2, { wall: true }],
-  ['CLOCK', 8, 0, 1, 2, { wall: true }],
-  ['WHITEBOARD', 11, 0, 2, 2, { wall: true }],
-  ['BOOKSHELF', 15, 1, 2, 1, { wall: true }],
-  ['HANGING_PLANT', 1, 0, 1, 2, { wall: true }],
-  ['HANGING_PLANT', 17, 0, 1, 2, { wall: true }],
-  ['SMALL_PAINTING', 19, 0, 1, 2, { wall: true }],
-  ['LARGE_PAINTING', 23, 0, 2, 2, { wall: true }],
-  ['SMALL_PAINTING_2', 25, 0, 1, 2, { wall: true }],
-  ['LARGE_PLANT', 15, 15, 2, 2, {}],
-  ['PLANT', 1, 2, 1, 1, {}],
-  ['PLANT_2', 17, 10, 1, 1, {}],
-  ['CACTUS', 1, 10, 1, 1, {}],
-  ['SMALL_TABLE_FRONT', 14, 11, 2, 2, {}],
-  ['COFFEE', 14, 11, 1, 1, { over: true }],
-  ['BIN', 17, 16, 1, 1, {}],
-  ['RUG', 20, 10, 4, 4, { floor: true }],
-  ['TV', 21, 8, 2, 2, {}],
-  ['COFFEE_TABLE', 21, 11, 2, 2, {}],
-  ['COFFEE', 22, 11, 1, 1, { over: true }],
-  ['SOFA_BACK', 21, 13, 2, 1, {}],
-  ['SOFA_SIDE', 20, 11, 1, 2, {}],
-  ['SOFA_SIDE', 23, 11, 1, 2, { mirror: true }],
-  ['LARGE_PLANT', 24, 15, 2, 2, {}],
-  ['PLANT', 19, 2, 1, 1, {}],
-  ['POT', 25, 2, 1, 1, {}],
-  ['COFFEE_BAR', 3, 15, 2, 2, {}],
-  ['WATER_COOLER', 7, 15, 1, 2, {}],
-];
-
-// What free agents do: places to stand or sit, and the way they face there.
-// `sit`: sits down (the tile is furniture, reachable only as a destination).
-// `behind`: drawn behind the furniture it sits in (seen from the back).
-const SOFA_SEATS = [
-  { tile: [21, 13], dir: 'up', sit: true, behind: true },
-  { tile: [22, 13], dir: 'up', sit: true, behind: true },
-  { tile: [20, 11], dir: 'right', sit: true, side: true },
-  { tile: [20, 12], dir: 'right', sit: true, side: true },
-  { tile: [23, 11], dir: 'left', sit: true, side: true },
-  { tile: [23, 12], dir: 'left', sit: true, side: true },
-];
-const STATIONS = {
-  coffee: [
-    { tile: [4, 14], dir: 'down' }, { tile: [5, 15], dir: 'left' }, { tile: [2, 15], dir: 'right' },
-  ],
-  plant: [
-    { tile: [1, 3], dir: 'up' }, { tile: [1, 11], dir: 'up' }, { tile: [14, 15], dir: 'right' },
-    { tile: [17, 11], dir: 'up' }, { tile: [19, 3], dir: 'up' }, { tile: [25, 3], dir: 'up' },
-    { tile: [23, 15], dir: 'right' },
-  ],
-  shelf: [
-    { tile: [3, 2], dir: 'down' }, { tile: [4, 2], dir: 'down' }, { tile: [15, 2], dir: 'down' }, { tile: [16, 2], dir: 'down' },
-  ],
-  sofa: SOFA_SEATS,
-};
-// Two people stand face to face to talk.
-const CHAT_SPOTS = [
-  [{ tile: [9, 15], dir: 'right' }, { tile: [10, 15], dir: 'left' }],
-  [{ tile: [12, 15], dir: 'right' }, { tile: [13, 15], dir: 'left' }],
-  [{ tile: [8, 10], dir: 'right' }, { tile: [9, 10], dir: 'left' }],
-  [{ tile: [12, 10], dir: 'right' }, { tile: [13, 10], dir: 'left' }],
-  [{ tile: [19, 7], dir: 'right' }, { tile: [20, 7], dir: 'left' }],
-  [{ tile: [24, 7], dir: 'right' }, { tile: [25, 7], dir: 'left' }],
-];
 
 // ── Assets ──────────────────────────────────────────────────────────────────
 
@@ -183,14 +72,8 @@ function hslToRgb(h, s, l) {
   return [r1, g1, b1].map((v) => Math.max(0, Math.min(255, Math.round((v + m) * 255))));
 }
 
-/** The wall piece depends on which neighbors are walls (N=1, E=2, S=4, W=8), as in pixel-agents. */
-function wallMask(c, r) {
-  const is = (cc, rr) => TILES[rr]?.[cc] === WALL;
-  return (is(c, r - 1) ? 1 : 0) | (is(c + 1, r) ? 2 : 0) | (is(c, r + 1) ? 4 : 0) | (is(c - 1, r) ? 8 : 0);
-}
-
-let staticLayer = null; // the floor, already drawn
 let wallPieces = null; // 16 colorized 16×32 pieces
+const staticLayers = new Map(); // room id → its floor, already drawn
 const furnitureImg = new Map();
 const sheets = new Map(); // character id → sheet image
 
@@ -304,73 +187,29 @@ async function loadAssets() {
     return piece;
   });
 
-  staticLayer = document.createElement('canvas');
-  staticLayer.width = COLS * T;
-  staticLayer.height = ROWS * T;
-  const ctx = staticLayer.getContext('2d');
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      const t = TILES[r][c];
-      if (t === WORK_FLOOR) ctx.drawImage(tintedWork, c * T, r * T);
-      if (t === LOUNGE_FLOOR) ctx.drawImage(tintedLounge, c * T, r * T);
+  for (const room of ROOMS) {
+    const layer = document.createElement('canvas');
+    layer.width = COLS * T;
+    layer.height = ROWS * T;
+    const ctx = layer.getContext('2d');
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const t = room.tiles[r][c];
+        if (t === WORK_FLOOR) ctx.drawImage(tintedWork, c * T, r * T);
+        if (t === LOUNGE_FLOOR) ctx.drawImage(tintedLounge, c * T, r * T);
+      }
     }
+    staticLayers.set(room.id, layer);
   }
 
   const names = new Set([
-    ...FURNITURE.map((f) => f[0]).filter((n) => !PROCEDURAL.has(n)), 'DESK_FRONT', 'PC_FRONT_OFF', 'PC_FRONT_ON_1', 'PC_FRONT_ON_2', 'PC_FRONT_ON_3',
+    ...ROOMS.flatMap((room) => room.furniture.map((f) => f[0])).filter((n) => !PROCEDURAL.has(n)), 'DESK_FRONT', 'PC_FRONT_OFF', 'PC_FRONT_ON_1', 'PC_FRONT_ON_2', 'PC_FRONT_ON_3',
     'CUSHIONED_CHAIR_BACK',
   ]);
   await Promise.all([...names].map(async (n) => {
     furnitureImg.set(n, await loadImage(`/office/furniture/${n}.png`));
   }));
   for (const [n, make] of Object.entries(PROCEDURAL_ART)) furnitureImg.set(n, make());
-}
-
-// ── Free tiles and paths ────────────────────────────────────────────────────
-
-const blocked = new Set();
-const key = (c, r) => `${c},${r}`;
-for (const [, c, r, w, h, opts] of FURNITURE) {
-  if (opts.wall || opts.over || opts.floor) continue;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) blocked.add(key(c + x, r + y));
-}
-for (const [c, r] of Object.values(DESKS)) {
-  for (let y = 0; y < 2; y++) for (let x = 0; x < 3; x++) blocked.add(key(c + x, r + y));
-}
-const seatOf = (role) => {
-  const d = DESKS[role] ?? DESKS.developer;
-  return [d[0] + 1, d[1] + 2];
-};
-const walkable = (c, r) => {
-  const t = TILES[r]?.[c];
-  return t !== undefined && t !== WALL && t !== VOID && !blocked.has(key(c, r));
-};
-const SEAT_KEYS = new Set(SOFA_SEATS.map((seat) => key(...seat.tile)));
-
-function findPath(from, to) {
-  const goal = key(...to);
-  const enterable = (c, r) => walkable(c, r) || key(c, r) === goal && SEAT_KEYS.has(goal);
-  if (!enterable(...to)) return null;
-  const start = key(...from);
-  const prev = new Map([[start, null]]);
-  const queue = [from];
-  while (queue.length) {
-    const [c, r] = queue.shift();
-    if (c === to[0] && r === to[1]) {
-      const path = [];
-      for (let k = key(c, r); k !== start; k = prev.get(k)) path.unshift(k.split(',').map(Number));
-      return path;
-    }
-    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const n = [c + dc, r + dr];
-      const nk = key(...n);
-      if (!prev.has(nk) && enterable(...n)) {
-        prev.set(nk, key(c, r));
-        queue.push(n);
-      }
-    }
-  }
-  return null;
 }
 
 // ── Characters ──────────────────────────────────────────────────────────────
@@ -389,9 +228,10 @@ const DURATION = {
 class Agent {
   constructor(role, crew, taken) {
     this.role = role;
+    this.room = roomOfRole(role);
     this.crew = crew; // every agent in the office, to find someone to talk to
     this.taken = taken; // spots in use: tile key → agent
-    const [c, r] = seatOf(role);
+    const [c, r] = this.room.seatOf(role);
     this.col = c;
     this.row = r;
     this.x = c * T;
@@ -408,7 +248,7 @@ class Agent {
   }
 
   get atSeat() {
-    const [c, r] = seatOf(this.role);
+    const [c, r] = this.room.seatOf(this.role);
     return this.col === c && this.row === r && !this.path.length;
   }
 
@@ -424,7 +264,7 @@ class Agent {
   }
 
   goTo(target) {
-    const path = findPath([this.col, this.row], target);
+    const path = this.room.findPath([this.col, this.row], target);
     if (path === null) return false;
     this.path = path;
     this.seated = false;
@@ -433,12 +273,17 @@ class Agent {
 
   // ── Free time ──
 
+  /** Spots are unique per room: the same tile in another room is another place. */
+  spotKey(tile) {
+    return `${this.room.id}:${key(...tile)}`;
+  }
+
   claim(spot) {
-    this.taken.set(key(...spot.tile), this);
+    this.taken.set(this.spotKey(spot.tile), this);
   }
 
   freeSpots(list) {
-    return list.filter((s) => !this.taken.has(key(...s.tile)));
+    return list.filter((s) => !this.taken.has(this.spotKey(s.tile)));
   }
 
   /** Gives up the spots of the current activity (and ends a chat for the other person too). */
@@ -446,7 +291,7 @@ class Agent {
     const act = this.act;
     if (!act) return;
     this.act = null;
-    for (const spot of act.spots) if (this.taken.get(key(...spot.tile)) === this) this.taken.delete(key(...spot.tile));
+    for (const spot of act.spots) if (this.taken.get(this.spotKey(spot.tile)) === this) this.taken.delete(this.spotKey(spot.tile));
     if (act.partner?.act?.partner === this) act.partner.cancelActivity();
     this.pause = rand(2, 5);
   }
@@ -467,9 +312,9 @@ class Agent {
 
   /** Someone free to talk to, and a place for two. */
   findChat() {
-    const partners = [...this.crew.values()].filter((o) => o !== this && !o.wantsDesk
+    const partners = [...this.crew.values()].filter((o) => o !== this && o.room === this.room && !o.wantsDesk
       && (!o.act || o.act.kind === 'rest' || o.act.kind === 'stand'));
-    const places = CHAT_SPOTS.filter((pair) => pair.every((s) => !this.taken.has(key(...s.tile))));
+    const places = this.room.chats.filter((pair) => pair.every((s) => !this.taken.has(this.spotKey(s.tile))));
     return partners.length && places.length ? { partner: pick(partners), pair: pick(places) } : null;
   }
 
@@ -477,15 +322,15 @@ class Agent {
     const options = []; // [weight, start]
     const forced = this.next;
     this.next = null;
-    const sofa = this.freeSpots(STATIONS.sofa);
+    const sofa = this.freeSpots(this.room.stations.sofa);
     const sofaSide = sofa.filter((s) => s.side);
     if (forced === 'tv' && sofa.length) {
       options.push([1, () => this.begin('tv', [pick(sofa)])]);
     } else {
       this.cup = false;
-      const coffee = this.freeSpots(STATIONS.coffee);
-      const plants = this.freeSpots(STATIONS.plant);
-      const shelf = this.freeSpots(STATIONS.shelf);
+      const coffee = this.freeSpots(this.room.stations.coffee);
+      const plants = this.freeSpots(this.room.stations.plant);
+      const shelf = this.freeSpots(this.room.stations.shelf);
       const chat = this.findChat();
       if (coffee.length) options.push([2, () => this.begin('coffee', [pick(coffee)])]);
       if (plants.length) options.push([1.5, () => this.begin('plant', [pick(plants)])]);
@@ -502,9 +347,9 @@ class Agent {
           if (!chat.partner.act) this.cancelActivity();
         }]);
       }
-      const desk = { tile: seatOf(this.role), dir: 'up', sit: true, desk: true };
+      const desk = { tile: this.room.seatOf(this.role), dir: 'up', sit: true, desk: true };
       options.push([3.5, () => this.begin('rest', [desk])]);
-      if (!SEAT_KEYS.has(key(this.col, this.row)) && !this.taken.has(key(this.col, this.row))) options.push([1, () => this.begin('stand', [{ tile: [this.col, this.row], dir: this.dir }])]);
+      if (!this.room.seatKeys.has(key(this.col, this.row)) && !this.taken.has(this.spotKey([this.col, this.row]))) options.push([1, () => this.begin('stand', [{ tile: [this.col, this.row], dir: this.dir }])]);
     }
     const total = options.reduce((sum, [w]) => sum + w, 0);
     let roll = Math.random() * total;
@@ -547,7 +392,7 @@ class Agent {
       if (this.act) this.cancelActivity();
       this.cup = false;
       this.next = null;
-      if (!this.atSeat && !this.path.length) this.goTo(seatOf(this.role));
+      if (!this.atSeat && !this.path.length) this.goTo(this.room.seatOf(this.role));
       this.pause = rand(2, 5);
     } else if (this.act) {
       this.stepActivity(dt);
@@ -643,6 +488,7 @@ export function mountOffice(container) {
   const agents = new Map();
   const taken = new Map(); // free-time spots in use
   let views = {};
+  let active = ROOMS[0].id; // the room on screen
   let scale = 3;
   let dpr = 1;
   let ready = false;
@@ -671,17 +517,19 @@ export function mountOffice(container) {
     ctx.fillStyle = '#1b1f27';
     ctx.fillRect(0, 0, COLS * T, ROWS * T);
     if (!ready) return;
-    ctx.drawImage(staticLayer, 0, 0);
+    const room = ROOMS.find((r) => r.id === active);
+    const present = [...agents.values()].filter((a) => a.room === room);
+    ctx.drawImage(staticLayers.get(room.id), 0, 0);
 
     const items = []; // { z, draw }
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
-        if (TILES[r][c] !== WALL) continue;
-        const piece = wallPieces[wallMask(c, r)];
+        if (room.tiles[r][c] !== WALL) continue;
+        const piece = wallPieces[room.wallMask(c, r)];
         items.push({ z: (r + 1) * T, draw: () => ctx.drawImage(piece, c * T, r * T - T) });
       }
     }
-    for (const [name, c, r, w, h, opts] of FURNITURE) {
+    for (const [name, c, r, w, h, opts] of room.furniture) {
       const img = furnitureImg.get(name);
       if (!img) continue;
       const x = c * T;
@@ -699,10 +547,10 @@ export function mountOffice(container) {
         },
       });
     }
-    const watching = [...agents.values()].some((a) => a.act?.kind === 'tv' && a.act.phase === 'do');
-    const tv = FURNITURE.find((f) => f[0] === 'TV');
+    const watching = present.some((a) => a.act?.kind === 'tv' && a.act.phase === 'do');
+    const tv = room.furniture.find((f) => f[0] === 'TV');
     items.push({ z: (tv[2] + tv[4]) * T + 0.2, draw: () => drawTvScreen(tv[1] * T, tv[2] * T, watching, time) });
-    for (const [role, [c, r]] of Object.entries(DESKS)) {
+    for (const [role, [c, r]] of Object.entries(room.desks)) {
       if (!views[role]) continue; // no desk for roles the pool does not have
       const agent = agents.get(role);
       const working = views[role].mode === 'work' && agent?.sitting;
@@ -716,7 +564,7 @@ export function mountOffice(container) {
       items.push({ z: (r + 3) * T + 1, draw: () => ctx.drawImage(chair, (c + 1) * T, (r + 2) * T + 2) });
     }
     const people = []; // characters: always drawn above every piece of the office
-    for (const a of agents.values()) {
+    for (const a of present) {
       const img = sheetFor(views[a.role]?.character);
       if (!img) continue;
       const frame = a.frame();
@@ -744,7 +592,7 @@ export function mountOffice(container) {
     for (const it of people) it.draw();
 
     // On top of everything: names and speech bubbles.
-    for (const a of agents.values()) drawOverlay(a, views[a.role] ?? {}, time);
+    for (const a of present) drawOverlay(a, views[a.role] ?? {}, time);
   }
 
   /** A TV screen: dark when nobody watches, flickering colors when someone does. */
@@ -885,17 +733,22 @@ export function mountOffice(container) {
     update(next) {
       views = next;
       for (const role of Object.keys(next)) {
+        if (!roomOfRole(role)) continue; // roles without a desk are not in the office
         if (!agents.has(role)) agents.set(role, new Agent(role, agents, taken));
         agents.get(role).view = next[role];
       }
       if (reduceMotion) {
         // Without animation: every agent appears straight at its desk.
         for (const a of agents.values()) {
-          const [c, r] = seatOf(a.role);
+          const [c, r] = a.room.seatOf(a.role);
           a.cancelActivity();
           Object.assign(a, { col: c, row: r, x: c * T, y: r * T, path: [], seated: true, dir: 'up' });
         }
       }
+    },
+    /** Shows another room; the agents of every room keep going. */
+    setRoom(id) {
+      if (ROOMS.some((r) => r.id === id)) active = id;
     },
     destroy() {
       cancelAnimationFrame(raf);
@@ -925,34 +778,11 @@ export function portrait(id, size = 32, full = false) {
   return canvas;
 }
 
-/** Checks the layout: every place agents use must exist and be reachable. Returns a list of problems. */
-export function layoutProblems() {
-  const problems = [];
-  const home = seatOf('developer');
-  const places = [
-    ...Object.entries(STATIONS).flatMap(([name, spots]) => spots.map((s) => [`${name} ${s.tile}`, s.tile])),
-    ...CHAT_SPOTS.flatMap((pair, i) => pair.map((s) => [`chat ${i} ${s.tile}`, s.tile])),
-    ...Object.keys(DESKS).map((role) => [`desk of ${role}`, seatOf(role)]),
-  ];
-  for (const [name, tile] of places) {
-    if (!walkable(...tile) && !SEAT_KEYS.has(key(...tile))) problems.push(`${name} is not a free tile`);
-    else if (findPath(home, tile) === null) problems.push(`${name} cannot be reached`);
-  }
-  for (const [name, c, r, w, h, opts] of FURNITURE) {
-    if (c < 0 || r < 0 || c + w > COLS || r + h > ROWS) problems.push(`${name} is outside the map`);
-    if (opts.wall || opts.over || opts.floor) continue;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      if (TILES[r + y]?.[c + x] === WALL) problems.push(`${name} is on a wall at ${c + x},${r + y}`);
-    }
-  }
-  return problems;
-}
-
 /** Runs the free-time behavior without drawing, to check it (used by the tests). */
 export function simulateIdle(seconds, dt = 0.1) {
   const crew = new Map();
   const taken = new Map();
-  for (const role of Object.keys(DESKS)) {
+  for (const role of ROOMS.flatMap((room) => Object.keys(room.desks))) {
     const agent = new Agent(role, crew, taken);
     agent.view = { mode: 'idle' };
     crew.set(role, agent);
@@ -972,7 +802,7 @@ export function simulateIdle(seconds, dt = 0.1) {
     const spots = new Map();
     for (const a of crew.values()) {
       if (a.act?.phase !== 'do' || a.act.kind === 'rest') continue;
-      const k = key(a.col, a.row);
+      const k = `${a.room.id}:${key(a.col, a.row)}`;
       if (spots.has(k)) stats.doubleBooked++;
       spots.set(k, a);
     }

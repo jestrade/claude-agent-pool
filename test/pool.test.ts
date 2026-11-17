@@ -67,7 +67,7 @@ test('profiles: defaults per role, and changes saved by the user', () => {
   const pool = createPool({ root: ROOT, dbFile: ':memory:', run: async () => ok('x') });
   assert.equal(pool.profiles().tester!.name, 'Tess');
   assert.equal(pool.profiles().tester!.avatar, 'char_15');
-  assert.equal(Object.keys(pool.profiles()).length, 12);
+  assert.equal(Object.keys(pool.profiles()).length, 17);
   assert.ok(pool.profiles().integrator!.description.length > 10);
   pool.store.setProfile('tester', { name: 'Tom', avatar: 'char_02', description: 'Tests everything' });
   assert.deepEqual(pool.profiles().tester, { name: 'Tom', avatar: 'char_02', description: 'Tests everything' });
@@ -273,4 +273,111 @@ test('archiving: finished tasks go to the history and come back; running ones ca
   assert.equal(pool.scheduler.tasks.get(task.id)!.archivedAt, undefined);
   assert.deepEqual(seen, [true, false], 'each change is announced, so the board updates');
   assert.throws(() => pool.archiveTask('nope', true), /Unknown task/);
+});
+
+test('dashboard task: its own steps, data copied into the task folder, published only after approval', async () => {
+  const data = mkdtempSync(join(tmpdir(), 'data-'));
+  writeFileSync(join(data, 'sales.csv'), 'month,total\nJan,10\nFeb,20\n');
+  const published: { title: string; description: string; page: boolean }[] = [];
+  const ran: string[] = [];
+  const pool = createPool({
+    root: ROOT,
+    dbFile: ':memory:',
+    run: async (step, task) => {
+      ran.push(`${step.key}:${step.role}`);
+      await sleep(3);
+      if (step.key === 'triage') return ok(triage());
+      if (step.key === 'dev') writeFileSync(join(task.workdir, 'dashboard.html'), '<title>Sales Overview</title>');
+      if (step.key === 'review') return ok(APPROVED);
+      if (step.key === 'integration') return ok('TITLE: Sales Overview\n\nShows monthly sales.\n\n- Source: sales.csv');
+      return ok(step.key);
+    },
+    publishArtifact: async (task, title, description) => {
+      published.push({ title, description, page: existsSync(join(task.workdir, 'dashboard.html')) });
+      return 'https://claude.ai/artifact/abc';
+    },
+  });
+  const task = pool.createTask({ repo: '', prompt: 'monthly sales dashboard', kind: 'dashboard', sources: [join(data, 'sales.csv')] });
+  assert.equal(task.kind, 'dashboard');
+  assert.deepEqual(task.sources, ['sales.csv']);
+  assert.equal(readFileSync(join(task.workdir, 'sources', 'sales.csv'), 'utf8'), 'month,total\nJan,10\nFeb,20\n');
+  assert.deepEqual(pool.scheduler.stepsOf(task.id).map((s) => `${s.key}:${s.role}`),
+    ['triage:prioritizer', 'spec:analyst', 'research:researcher', 'dev:dashboard', 'review:reviewer', 'integration:publisher']);
+
+  const integration = pool.scheduler.steps.get(stepId(task.id, 'integration'))!;
+  for (let i = 0; i < 100 && integration.status !== 'awaiting_approval'; i++) await sleep(10);
+  assert.equal(integration.status, 'awaiting_approval', 'the publication waits for the user');
+  assert.deepEqual(published, [], 'nothing is published before the approval');
+  assert.ok(!ran.includes('research:researcher'), 'research is off unless the Prioritizer asks for it');
+
+  await pool.approveStep(integration.id);
+  assert.deepEqual(published, [{ title: 'Sales Overview', description: 'Shows monthly sales.', page: true }]);
+  assert.equal(pool.scheduler.tasks.get(task.id)!.artifactUrl, 'https://claude.ai/artifact/abc');
+  assert.equal(integration.status, 'done');
+  assert.equal(pool.scheduler.tasks.get(task.id)!.status, 'done');
+  assert.ok(describeState(pool, null).includes('published artifact: https://claude.ai/artifact/abc'));
+});
+
+test('dashboard task: a failed publication stays waiting for approval, and a missing source is refused', async () => {
+  let attempts = 0;
+  const pool = createPool({
+    root: ROOT,
+    dbFile: ':memory:',
+    run: async (step, task) => {
+      if (step.key === 'triage') return ok(triage());
+      if (step.key === 'dev') writeFileSync(join(task.workdir, 'dashboard.html'), '<title>X</title>');
+      if (step.key === 'review') return ok(APPROVED);
+      if (step.key === 'integration') return ok('TITLE: Revenue View\n\nShows revenue.');
+      return ok(step.key);
+    },
+    publishArtifact: async () => {
+      if (++attempts === 1) throw new Error('the artifact tool refused');
+      return 'https://claude.ai/artifact/ok';
+    },
+  });
+  assert.throws(() => pool.createTask({ repo: '', prompt: 'x', kind: 'dashboard', sources: ['/no/such/file.csv'] }), /Data source not found/);
+  const task = pool.createTask({ repo: '', prompt: 'revenue dashboard', kind: 'dashboard' });
+  const integration = pool.scheduler.steps.get(stepId(task.id, 'integration'))!;
+  for (let i = 0; i < 100 && integration.status !== 'awaiting_approval'; i++) await sleep(10);
+  await assert.rejects(Promise.resolve(pool.approveStep(integration.id)), /refused/);
+  assert.equal(integration.status, 'awaiting_approval');
+  assert.match(integration.error ?? '', /refused/);
+  await pool.approveStep(integration.id);
+  assert.equal(pool.scheduler.tasks.get(task.id)!.artifactUrl, 'https://claude.ai/artifact/ok');
+});
+
+test('Director: a dashboard action carries its data sources', () => {
+  const r = parseDirectorReply('On it.\n```action\n{"type":"create_task","kind":"dashboard","description":"Sales dashboard","sources":["/data/a.csv",""," ", 3]}\n```');
+  assert.deepEqual(r.action, { type: 'create_task', description: 'Sales dashboard', approve_spec: false, kind: 'dashboard', sources: ['/data/a.csv'] });
+});
+
+test('dashboard publication: a short session with the Artifact tool only, and the link is read from its answer', async () => {
+  const seen: RunClaudeOptions[] = [];
+  const pool = createPool({
+    root: ROOT,
+    dbFile: ':memory:',
+    agent: async (opts) => {
+      seen.push(opts);
+      if (opts.role.name === 'publisher' && opts.role.allowedTools.includes('Artifact')) {
+        return ok('Published.\nURL: https://claude.ai/artifact/xyz).');
+      }
+      const key = /## Task/.test(opts.prompt) && opts.role.name === 'prioritizer' ? 'triage' : opts.role.name;
+      if (key === 'triage') return ok(triage());
+      if (key === 'dashboard') writeFileSync(join(opts.cwd, 'dashboard.html'), '<title>Ops View</title>');
+      if (key === 'reviewer') return ok(APPROVED);
+      if (key === 'publisher') return ok('TITLE: Ops View\n\nShows operations.');
+      return ok(key);
+    },
+  });
+  const task = pool.createTask({ repo: '', prompt: 'ops dashboard', kind: 'dashboard' });
+  const integration = pool.scheduler.steps.get(stepId(task.id, 'integration'))!;
+  for (let i = 0; i < 200 && integration.status !== 'awaiting_approval'; i++) await sleep(10);
+  assert.equal(integration.status, 'awaiting_approval');
+  assert.ok(!seen.some((o) => o.role.allowedTools.includes('Artifact')), 'the Artifact tool is not available before the approval');
+  await pool.approveStep(integration.id);
+  const session = seen.find((o) => o.role.allowedTools.includes('Artifact'))!;
+  assert.deepEqual(session.role.allowedTools, ['Read', 'Artifact']);
+  assert.ok(session.role.disallowedTools.includes('Bash') && session.role.disallowedTools.includes('Write'));
+  assert.match(session.prompt, /Ops View/);
+  assert.equal(pool.scheduler.tasks.get(task.id)!.artifactUrl, 'https://claude.ai/artifact/xyz');
 });

@@ -29,7 +29,7 @@ Terminal options: `--concurrency <n>`, `--approve spec`, `--rounds <n>`, `--in-p
 ## How it works
 
 ```
-triage → spec → research → tech design   ┐
+triage → spec → research → tech design   ┐   (code tasks)
                          → visual design ┴→ dev → tests    ┐
                                                 → review   ├→ docs → integration
                                                 → security ┘
@@ -45,6 +45,19 @@ triage → spec → research → tech design   ┐
 - **Cancel and resume:** a running task can be cancelled (its agents stop). A cancelled, failed or interrupted task resumes keeping the finished work; if it failed on rejections, it gets one more round.
 - **Voice:** the Speak button (Alt+M) dictates, and the Voice option reads replies and alerts aloud. It uses the browser's speech features; best in Chrome or Safari.
 - **Notifications:** macOS notifications when a step needs your approval or a task finishes or fails (`AGENTS_POOL_NOTIFY=0` turns them off).
+
+## Dashboards
+
+Ask the Director for a dashboard and give it the data: full paths of files or folders (CSV, Excel, JSON, text, PDF…). A dashboard does not need a project.
+
+```
+triage → spec → research → Dashboard Builder → review → Publisher
+```
+
+- The data is copied into a folder of its own for the task (`sources/`); your originals are never touched. Up to 200 MB and 500 files.
+- The Dashboard Builder writes one self-contained `dashboard.html` (dark mode, phone layout, figures computed from the data, no invented numbers). The Code Reviewer rechecks figures against the sources and the page rules; if it rejects, the builder redoes the page.
+- The Publisher prepares the title, a one-sentence description and a list of the sources and caveats, then **waits for your approval**. Only when you approve, a short session with the `Artifact` tool and nothing else publishes the page as a Claude artifact, private to you until you share it. The link appears on the task.
+- Research (web pages mentioned in the task) is off unless the Prioritizer asks for it.
 
 ## Agents
 
@@ -64,12 +77,17 @@ Each role is a file in [`roles/`](roles/): the header sets name, permissions (`t
 | Security Reviewer | read-only | `verification-before-completion` |
 | Documenter | read, edit, terminal | — |
 | Integrator | read, edit, terminal | — |
+| Dashboard Builder | read, edit, terminal | `verification-before-completion` |
+| Publisher | read-only (publishes only after your approval) | — |
+| PMO Strategist | read-only | `brainstorming` |
+| Process Designer | read-only | — |
+| Portfolio Analyst | read-only | — |
 
 Skills come from the [superpowers](https://github.com/obra/superpowers) plugin (`claude plugin install superpowers@claude-plugins-official`). Agents start **without your global plugins and settings** (`--setting-sources project,local`): each one gets only its role's skills, in a plugin the pool builds at startup under `data/agent-plugins/`. A declared skill that is not installed is shown struck through on the board.
 
 ## The office
 
-The board shows a pixel-art office where every agent has a desk.
+The board shows a pixel-art office where every agent has a desk. It has two rooms, in tabs: **Engineering** (the software team) and **Projects** (the project office). Each tab shows how many of its agents are busy, so you do not miss activity in the room you are not looking at. Both rooms belong to the same pool and the same Director.
 
 | What you see | What it means |
 |---|---|
@@ -129,6 +147,7 @@ With these variables, the server watches a ClickUp list and creates in the pool 
 | `src/director.ts` | The conversational Director |
 | `src/clickup.ts`, `src/notify.ts` | ClickUp integration and system notifications |
 | `src/server.ts` | Local server and live events |
+| `public/office-rooms.js` | The office rooms: maps, desks, furniture, places for free time |
 | `src/projects.ts` | Finds your repositories and creates new local projects |
 | `src/access.ts`, `scripts/remote.mjs` | Remote access control (token) and the Tailscale launcher |
 | `public/` | Web board; `public/office.js` is the office engine and `public/office/` its art |

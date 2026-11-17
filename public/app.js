@@ -1,4 +1,5 @@
 import { characterList, mountOffice, portrait } from './office.js';
+import { ROOMS, roomOfRole } from './office-rooms.js';
 
 const state = {
   tasks: new Map(),
@@ -35,7 +36,8 @@ function h(tag, props = {}, ...children) {
 // The order agents are listed in: the Director first, then the flow's order.
 const ROLE_ORDER = [
   'director', 'prioritizer', 'analyst', 'researcher', 'architect', 'designer', 'developer',
-  'tester', 'reviewer', 'security', 'documenter', 'integrator',
+  'tester', 'reviewer', 'security', 'documenter', 'integrator', 'dashboard', 'publisher',
+  'pmo', 'process', 'metrics',
 ];
 // Roles that read rather than type while they work, in the office.
 const READERS = new Set(['prioritizer', 'analyst', 'researcher', 'architect', 'designer', 'reviewer', 'security']);
@@ -143,7 +145,36 @@ function officeViewFor(roleName) {
 let office = null;
 function updateOffice() {
   if (!office) return;
-  office.update(Object.fromEntries(state.roles.map((r) => [r.name, officeViewFor(r.name)])));
+  const views = Object.fromEntries(state.roles.map((r) => [r.name, officeViewFor(r.name)]));
+  office.update(views);
+  renderRoomTabs(views);
+}
+
+// ── Office rooms (tabs) ─────────────────────────────────────────────────────
+
+let activeRoom = ROOMS[0].id;
+try {
+  const saved = localStorage.getItem('office-room');
+  if (ROOMS.some((r) => r.id === saved)) activeRoom = saved;
+} catch { /* no storage */ }
+
+/** One tab per room, with how many of its agents are busy, so activity in the other room is not missed. */
+function renderRoomTabs(views = {}) {
+  const busy = (room) => Object.entries(views)
+    .filter(([role, v]) => roomOfRole(role) === room && ['work', 'approval', 'waiting'].includes(v.mode)).length;
+  $('office-tabs').replaceChildren(...ROOMS.map((room) => {
+    const n = busy(room);
+    return h('button', {
+      class: `tab${room.id === activeRoom ? ' on' : ''}`, type: 'button', role: 'tab',
+      'aria-selected': String(room.id === activeRoom),
+      onclick: () => {
+        activeRoom = room.id;
+        try { localStorage.setItem('office-room', activeRoom); } catch { /* no storage */ }
+        office?.setRoom(activeRoom);
+        renderRoomTabs(views);
+      },
+    }, room.label, n ? h('span', { class: 'count' }, String(n)) : null);
+  }));
 }
 
 // ── Header ──────────────────────────────────────────────────────────────────
@@ -237,8 +268,9 @@ function renderTask(task) {
     columns.push(h('div', { class: 'col' }, nodes.map(renderNode)));
   }
   const skipped = steps.filter((s) => s.status === 'skipped').map(agentName);
-  const meta = [`${baseName(task.repo)}`, `priority ${task.priority}`, `equivalent cost ${money(cost)}`];
+  const meta = [task.kind === 'dashboard' ? 'dashboard' : `${baseName(task.repo)}`, `priority ${task.priority}`, `equivalent cost ${money(cost)}`];
   if (task.branch) meta.push(`branch ${task.branch}`);
+  if (task.kind === 'dashboard' && task.sources?.length) meta.push(`data: ${task.sources.join(', ')}`);
   return h('article', { class: 'task' },
     h('div', { class: 'task-head' },
       h('div', {},
@@ -246,6 +278,7 @@ function renderTask(task) {
         h('div', { class: 'task-meta' }, meta.join(' · '))),
       h('div', { class: 'task-actions' },
         task.prUrl ? h('a', { class: 'chip', href: task.prUrl, target: '_blank', rel: 'noopener' }, 'Pull request') : null,
+        task.artifactUrl ? h('a', { class: 'chip', href: task.artifactUrl, target: '_blank', rel: 'noopener' }, 'Dashboard') : null,
         task.source ? h('a', { class: 'chip', href: task.source.url, target: '_blank', rel: 'noopener' }, 'ClickUp') : null,
         task.status === 'active'
           ? h('button', { class: 'danger small-btn', type: 'button', onclick: () => taskAction(task, 'cancel') }, 'Cancel')
@@ -259,7 +292,7 @@ function renderTask(task) {
             ? h('button', { class: 'ghost small-btn', type: 'button', title: 'Move to the history', onclick: () => taskAction(task, 'archive') }, 'Archive')
             : null,
         h('span', { class: `badge s-${task.status}` }, TASK_STATUS[task.status]))),
-    task.status === 'done' && !task.prUrl
+    task.status === 'done' && !task.prUrl && !task.artifactUrl && task.kind !== 'dashboard'
       ? h('div', { class: 'task-meta' }, task.branch ? `Changes on branch ${task.branch}, in ${task.workdir}` : `Changes in ${task.workdir}`)
       : null,
     task.error ? h('div', { class: 'task-error' }, task.error) : null,
@@ -373,14 +406,16 @@ function renderDetail() {
     };
     body.push(h('div', { class: 'approval' },
       publishing
-        ? h('div', { class: 'detail-meta' }, `Approving pushes branch ${task.branch} and opens a pull request against ${task.baseBranch ?? 'the base branch'}.`)
+        ? h('div', { class: 'detail-meta' }, task.kind === 'dashboard'
+            ? 'Approving publishes the page as a Claude artifact. It is private to you until you share it from claude.ai.'
+            : `Approving pushes branch ${task.branch} and opens a pull request against ${task.baseBranch ?? 'the base branch'}.`)
         : null,
       feedback,
       h('div', { class: 'approval-buttons' },
         h('button', { class: 'danger', type: 'button', onclick: (e) => act('reject', e.currentTarget) },
           publishing ? 'Request changes' : 'Reject and redo'),
         h('button', { type: 'button', onclick: (e) => act('approve', e.currentTarget) },
-          publishing ? 'Push and open pull request' : 'Approve'))));
+          publishing ? (task.kind === 'dashboard' ? 'Publish artifact' : 'Push and open pull request') : 'Approve'))));
   }
   $('detail-body').replaceChildren(...body.filter(Boolean));
 }
@@ -576,7 +611,18 @@ $('input').addEventListener('keydown', (e) => {
 
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const canSpeak = 'speechSynthesis' in window;
-const dictationLang = navigator.language || 'en-US';
+const DICTATION_LANGS = ['en-US', 'es-ES'];
+let dictationLang = DICTATION_LANGS.includes(navigator.language) ? navigator.language
+  : navigator.language?.toLowerCase().startsWith('es') ? 'es-ES' : 'en-US';
+try {
+  const saved = localStorage.getItem('dictation-lang');
+  if (DICTATION_LANGS.includes(saved)) dictationLang = saved;
+} catch { /* no storage */ }
+$('dictation-lang').value = dictationLang;
+$('dictation-lang').addEventListener('change', (e) => {
+  dictationLang = e.target.value;
+  try { localStorage.setItem('dictation-lang', dictationLang); } catch { /* no storage */ }
+});
 const HINT = $('hint').textContent;
 let recognition = null;
 let speakReplies = false;
@@ -703,7 +749,9 @@ renderSpeakToggle();
 function announceStep(step, before) {
   if (step.status === 'awaiting_approval' && before !== 'awaiting_approval') {
     speak(step.key === 'integration'
-      ? `${agentName(step)} has a pull request ready for your approval.`
+      ? (state.tasks.get(step.taskId)?.kind === 'dashboard'
+        ? `${agentName(step)} has a dashboard ready to publish, waiting for your approval.`
+        : `${agentName(step)} has a pull request ready for your approval.`)
       : `${agentName(step)} is waiting for your approval.`);
   }
 }
@@ -743,6 +791,7 @@ async function loadState() {
   renderBoard();
   if (!office) {
     office = mountOffice($('office-scene'));
+    office.setRoom(activeRoom);
   }
   updateOffice();
 }

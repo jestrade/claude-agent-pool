@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { openStore, type AgentProfile, type Store } from './db.ts';
 import {
@@ -10,11 +10,12 @@ import {
   parsePullRequest,
   resumeTask,
 } from './pipeline.ts';
-import { loadRoles, type Role } from './roles.ts';
+import { loadRoles, withPreset, type Role } from './roles.ts';
 import { runClaude, type PlanLimits, type RunClaudeOptions } from './runner.ts';
 import { Scheduler } from './scheduler.ts';
 import { buildRolePlugin } from './skills.ts';
-import type { RunContext, RunFn, Step, StepResult, Task, TaskSource } from './types.ts';
+import { copySources } from './sources.ts';
+import type { RunContext, RunFn, Step, StepResult, Task, TaskKind, TaskSource } from './types.ts';
 import {
   assertGitRepo,
   commitsAhead,
@@ -29,6 +30,8 @@ import {
 
 export type AgentFn = (opts: RunClaudeOptions) => Promise<StepResult>;
 export type PublishFn = (task: Task, title: string, body: string) => string;
+/** Publishes a dashboard task's page as a Claude artifact and returns its link. */
+export type PublishArtifactFn = (task: Task, title: string, description: string) => Promise<string>;
 
 export interface PoolOptions {
   /** The agent-pool project folder (where roles/ and data/ live). */
@@ -42,9 +45,12 @@ export interface PoolOptions {
   agent?: AgentFn;
   /** Replaces publishing the branch and opening the pull request (for tests). */
   publish?: PublishFn;
+  /** Replaces publishing the dashboard as a Claude artifact (for tests). */
+  publishArtifact?: PublishArtifactFn;
 }
 
 export interface NewTask {
+  /** The project repository. Dashboard tasks do not need one. */
   repo: string;
   prompt: string;
   /** Steps that wait for the user's approval, e.g. ['spec']. */
@@ -52,6 +58,10 @@ export interface NewTask {
   /** Work directly in the repository instead of an isolated copy. */
   inPlace?: boolean;
   source?: TaskSource;
+  /** What the task delivers; code changes by default. */
+  kind?: TaskKind;
+  /** Dashboard tasks: files or folders with the data, copied into the task folder. */
+  sources?: string[];
 }
 
 export interface Pool {
@@ -70,9 +80,10 @@ export interface Pool {
   resumeTask(taskId: string): void;
   /**
    * Approves a step waiting for approval. For the integration step this is the
-   * moment the branch is pushed and the pull request opened.
+   * moment the branch is pushed and the pull request opened, or the dashboard
+   * published as an artifact (that one is asynchronous).
    */
-  approveStep(stepId: string): void;
+  approveStep(stepId: string): void | Promise<void>;
   rejectStep(stepId: string, feedback: string): void;
   /** Each agent's name, character and description: what the user saved, or the default. */
   profiles(): Record<string, AgentProfile>;
@@ -91,6 +102,11 @@ const DEFAULT_NAMES: Record<string, string> = {
   security: 'Sam',
   documenter: 'Dora',
   integrator: 'Iris',
+  dashboard: 'Dani',
+  publisher: 'Paula',
+  pmo: 'Marta',
+  process: 'Nora',
+  metrics: 'Hugo',
 };
 
 /** Each role's default pixel-art character (public/office/characters). */
@@ -107,6 +123,11 @@ const DEFAULT_AVATARS: Record<string, string> = {
   security: 'char_18',
   documenter: 'char_17',
   integrator: 'char_14',
+  dashboard: 'char_11',
+  publisher: 'char_08',
+  pmo: 'char_04',
+  process: 'char_05',
+  metrics: 'char_07',
 };
 
 /** Builds the scheduler, roles and persistence: what the terminal and the server share. */
@@ -128,6 +149,30 @@ export function createPool(opts: PoolOptions): Pool {
   const agent: AgentFn = opts.agent ?? runClaude;
   const publish: PublishFn = opts.publish ?? ((task, title, body) => publishBranch(task, title, body));
   const publishing = new Set<string>();
+
+  /** Publishes the dashboard page as a Claude artifact, in a short session that may use `Artifact` and nothing else. */
+  const publishArtifact: PublishArtifactFn =
+    opts.publishArtifact ??
+    (async (task, title, description) => {
+      const page = join(task.workdir, 'dashboard.html');
+      if (!existsSync(page)) throw new Error(`There is no dashboard to publish: ${page} does not exist.`);
+      const result = await agent({
+        cwd: task.workdir,
+        role: withPreset(roles.get('publisher')!, 'publish'),
+        model: 'haiku',
+        effort: 'low',
+        onRateLimit: (limits) => pool.events.emit('limits', limits),
+        prompt:
+          `Publish the page ${page} as a Claude artifact with the Artifact tool, exactly as it is: pass that path as ` +
+          `file_path and do not edit it. Use this title: "${title}". Use this one-sentence description: "${description}". ` +
+          'Use the icon "chart". Do not pass url, files or capabilities. When it is published, end your answer with the ' +
+          'artifact link on its own line, like `URL: https://claude.ai/...`. If the tool refuses, report its message and publish nothing.',
+      });
+      if (!result.ok) throw new Error(result.error ?? 'Publishing the artifact failed.');
+      const url = /https:\/\/claude\.ai\/\S+/.exec(result.output)?.[0]?.replace(/[)>.,`]+$/, '');
+      if (!url) throw new Error(`The artifact was not published: ${result.output.trim().slice(0, 300) || 'no answer'}`);
+      return url;
+    });
 
   const pool: Pool = {
     roles,
@@ -151,16 +196,36 @@ export function createPool(opts: PoolOptions): Pool {
     },
 
     createTask(input) {
-      const repo = input.inPlace ? input.repo : assertGitRepo(input.repo);
+      const dashboard = input.kind === 'dashboard';
       const id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-      const ws = input.inPlace
-        ? { workdir: repo, branch: null, baseBranch: null }
-        : createWorktree(repo, defaultWorktreesDir(opts.root), id);
+      let repo = input.repo;
+      let ws: { workdir: string; branch: string | null; baseBranch: string | null };
+      if (dashboard) {
+        // A dashboard is not a change to a repository: it gets a folder of its own, with a copy of the data.
+        const workdir = join(defaultWorktreesDir(opts.root), id);
+        mkdirSync(workdir, { recursive: true });
+        ws = { workdir, branch: null, baseBranch: null };
+        repo = input.repo || workdir;
+      } else {
+        repo = input.inPlace ? input.repo : assertGitRepo(input.repo);
+        ws = input.inPlace
+          ? { workdir: repo, branch: null, baseBranch: null }
+          : createWorktree(repo, defaultWorktreesDir(opts.root), id);
+      }
       if (hasBlockedPathSegment(ws.workdir)) {
         throw new Error(
           `Agents cannot edit files in ${ws.workdir}: the path has a folder ending in a dot or a space, ` +
             'and Claude Code asks for manual approval there. Use an isolated copy or set AGENTS_POOL_WORKTREES.',
         );
+      }
+      let sources: string[] | undefined;
+      if (dashboard && input.sources?.length) {
+        try {
+          sources = copySources(input.sources, ws.workdir);
+        } catch (err) {
+          rmSync(ws.workdir, { recursive: true, force: true }); // the folder was created just above
+          throw err;
+        }
       }
       const task: Task = {
         id,
@@ -175,6 +240,7 @@ export function createPool(opts: PoolOptions): Pool {
         error: null,
         createdAt: Date.now(),
         source: input.source,
+        ...(dashboard ? { kind: 'dashboard' as const, sources } : {}),
       };
       pool.scheduler.addTask(task, buildSteps(task, roles, { gates: input.gates }));
       return task;
@@ -211,23 +277,41 @@ export function createPool(opts: PoolOptions): Pool {
         return;
       }
       const task = pool.scheduler.tasks.get(step.taskId)!;
-      if (publishing.has(stepId)) throw new Error('This pull request is already being published');
-      if (task.baseBranch && commitsAhead(task.workdir, task.baseBranch) === 0 && !opts.publish) {
+      if (publishing.has(stepId)) throw new Error('This task is already being published');
+      if (task.kind !== 'dashboard' && task.baseBranch && commitsAhead(task.workdir, task.baseBranch) === 0 && !opts.publish) {
         // The Integrator found nothing to commit: there is nothing to publish.
         pool.scheduler.approve(stepId);
         return;
       }
       publishing.add(stepId);
+      const { title, body } = parsePullRequest(step.output, task.title);
+      // On failure the step stays waiting for approval, with the problem shown, so the user can fix it and retry.
+      const failed = (err: unknown): never => {
+        pool.scheduler.note(stepId, err instanceof Error ? err.message : String(err));
+        throw err;
+      };
+      if (task.kind === 'dashboard') {
+        if (/^\s*`?PROBLEM:/i.test(step.output)) {
+          publishing.delete(stepId);
+          return failed(new Error('The Publisher found a problem with the page. Reject this step with what to change.'));
+        }
+        const description = body.split('\n').find((l) => l.trim() && !l.startsWith('-')) ?? task.title;
+        return publishArtifact(task, title, description.replace(/^[#*\s]+/, '').trim()).then(
+          (url) => {
+            task.artifactUrl = url;
+            step.output = `${step.output.trim()}\n\nArtifact: ${url}`;
+            pool.scheduler.approve(stepId);
+          },
+          failed,
+        ).finally(() => publishing.delete(stepId));
+      }
       try {
-        const { title, body } = parsePullRequest(step.output, task.title);
         const url = publish(task, title, body);
         task.prUrl = url;
         step.output = `${step.output.trim()}\n\nPull request: ${url}`;
         pool.scheduler.approve(stepId);
       } catch (err) {
-        // Stay waiting for approval, with the problem shown, so the user can fix it and retry.
-        pool.scheduler.note(stepId, err instanceof Error ? err.message : String(err));
-        throw err;
+        failed(err);
       } finally {
         publishing.delete(stepId);
       }

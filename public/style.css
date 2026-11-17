@@ -97,7 +97,7 @@ select, textarea {
 textarea { width: 100%; resize: vertical; }
 .composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hint { color: var(--muted); font-size: 11px; }
-.send-row { display: flex; gap: 8px; flex: none; }
+.send-row { display: flex; align-items: center; gap: 6px; flex: none; }
 button.small { padding: 2px 10px; font-size: 12px; margin-left: auto; }
 button.ghost[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
 button.mic.listening { background: var(--failed); color: #fff; border-color: var(--failed); }
@@ -261,3 +261,7 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .archived > summary { display: flex; align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer; flex-wrap: wrap; }
 .archived-title { font-weight: 600; flex: 1; min-width: 120px; overflow-wrap: anywhere; }
 .archived > .task { border: 0; border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius); margin: 0; }
+
+#dictation-lang { padding: 3px 6px; font-size: 12px; }
+.office-tabs { margin-bottom: 8px; }
+.tab .count { margin-left: 6px; }

@@ -1,7 +1,7 @@
 import { isEffort, isModelTier } from './models.ts';
 import type { Role } from './roles.ts';
 import type { Scheduler } from './scheduler.ts';
-import type { DevPart, Step, Task, Verdict } from './types.ts';
+import type { DevPart, Step, Task, TaskKind, Verdict } from './types.ts';
 
 /**
  * The steps of a task:
@@ -21,8 +21,22 @@ import type { DevPart, Step, Task, Verdict } from './types.ts';
  *
  * The integration step commits on the task branch and always waits for the
  * user's approval; the branch is pushed and the pull request opened only then.
+ *
+ * A dashboard task has its own, shorter flow that reuses the same step keys, so the
+ * rework rounds, approvals and board work unchanged:
+ *
+ *   triage → spec → research → dev (Dashboard Builder) → review → integration (Publisher)
+ *
+ * Its integration step prepares the publication and waits for the user's approval;
+ * the page is published as a Claude artifact only then.
  */
-const PLAN: { key: string; role: string; dependsOn: string[] }[] = [
+interface PlanStep {
+  key: string;
+  role: string;
+  dependsOn: string[];
+}
+
+const CODE_PLAN: PlanStep[] = [
   { key: 'triage', role: 'prioritizer', dependsOn: [] },
   { key: 'spec', role: 'analyst', dependsOn: ['triage'] },
   { key: 'research', role: 'researcher', dependsOn: ['spec'] },
@@ -35,6 +49,18 @@ const PLAN: { key: string; role: string; dependsOn: string[] }[] = [
   { key: 'docs', role: 'documenter', dependsOn: ['tests', 'review', 'security'] },
   { key: 'integration', role: 'integrator', dependsOn: ['docs'] },
 ];
+
+const DASHBOARD_PLAN: PlanStep[] = [
+  { key: 'triage', role: 'prioritizer', dependsOn: [] },
+  { key: 'spec', role: 'analyst', dependsOn: ['triage'] },
+  { key: 'research', role: 'researcher', dependsOn: ['spec'] },
+  { key: 'dev', role: 'dashboard', dependsOn: ['research'] },
+  { key: 'review', role: 'reviewer', dependsOn: ['dev'] },
+  { key: 'integration', role: 'publisher', dependsOn: ['review'] },
+];
+
+/** The steps of each kind of task. */
+const PLANS: Record<TaskKind, PlanStep[]> = { code: CODE_PLAN, dashboard: DASHBOARD_PLAN };
 
 /** Optional steps that run unless the Prioritizer says they are not needed. */
 const ON_BY_DEFAULT = new Set(['tech_design', 'visual_design']);
@@ -53,11 +79,11 @@ export interface PipelineOptions {
 export const stepId = (taskId: string, key: string) => `${taskId}:${key}`;
 
 export function buildSteps(task: Task, roles: Map<string, Role>, opts: PipelineOptions = {}): Step[] {
-  return PLAN.map(({ key, role: roleName, dependsOn }) => {
+  return PLANS[task.kind ?? 'code'].map(({ key, role: roleName, dependsOn }) => {
     const role = roles.get(roleName);
     if (!role) throw new Error(`Missing role: ${roleName}`);
     // Without a branch of its own (working in place) there is nothing to integrate.
-    const skipped = key === 'integration' && !task.branch;
+    const skipped = key === 'integration' && task.kind !== 'dashboard' && !task.branch;
     return {
       id: stepId(task.id, key),
       taskId: task.id,
@@ -297,6 +323,8 @@ export function buildPrompt(step: Step, task: Task, scheduler: Scheduler, histor
     return prompt;
   }
 
+  if (task.kind === 'dashboard') return dashboardPrompt(step, task, prompt, out, section, history);
+
   switch (step.key) {
     case 'triage':
       prompt += section('History of results from earlier tasks', history);
@@ -334,6 +362,67 @@ export function buildPrompt(step: Step, task: Task, scheduler: Scheduler, histor
       `Requested changes (round ${step.round})`,
       `${previous}\n\nFix the following:\n\n${step.feedback.at(-1)}`,
     );
+  }
+  return prompt;
+}
+
+const sourcesNote = (task: Task) =>
+  task.sources?.length
+    ? `The data sources are in the \`sources/\` folder of your current directory:\n${task.sources.map((f) => `- ${f}`).join('\n')}`
+    : 'The user supplied no files; use the links and data given in the task itself.';
+
+/** The input of a dashboard task's steps. */
+function dashboardPrompt(
+  step: Step,
+  task: Task,
+  base: string,
+  out: (key: string) => string,
+  section: (title: string, body: string) => string,
+  history: string,
+): string {
+  let prompt = base.replace(/\n\nRepository: .*$/, `\n\nYour current directory is the task folder (${step.workdir ?? task.workdir}).`);
+  prompt += section('Data sources', sourcesNote(task));
+  const spec = section('Specification', out('spec'));
+  const research = section('Research brief', out('research'));
+  const builder = section('Dashboard Builder report', out('dev'));
+  switch (step.key) {
+    case 'triage':
+      prompt += section(
+        'Kind of task',
+        'This is a DASHBOARD task: the team builds one HTML page from data sources and publishes it as a Claude artifact. ' +
+          'Its steps are spec, research, dev (the Dashboard Builder), review and integration (the Publisher). ' +
+          'Plan only those steps; ignore tech_design, visual_design, tests, security and docs. ' +
+          'Turn research on only if the task refers to web pages or information that is not in the files.',
+      );
+      prompt += section('History of results from earlier tasks', history);
+      break;
+    case 'research':
+      prompt += spec;
+      break;
+    case 'dev':
+      prompt += spec + research;
+      break;
+    case 'review':
+      prompt += spec + builder + section(
+        'What to check',
+        'This is a dashboard, not a code change. Open `dashboard.html` and the files in `sources/`. Check that: ' +
+          'the key figures match the sources (recompute at least three yourself); nothing is invented; every chart and ' +
+          'figure has a unit and a period; the page answers the questions in the specification; and the page rules of the ' +
+          'Dashboard Builder hold (title of two to four words, color tokens on `:root` with a dark-mode variant, explicit body ' +
+          'background, external scripts only from the allowed CDNs with exact versions, phone-width layout). ' +
+          'Finish with `VERDICT: APPROVED` or `VERDICT: REJECTED` and, if rejected, the exact changes needed.',
+      );
+      break;
+    case 'integration':
+      prompt += spec + builder + section('Review notes', out('review'));
+      break;
+  }
+  if (step.feedback.length) {
+    const previous =
+      step.key === 'dev'
+        ? 'Your earlier page is still in the directory as `dashboard.html`.'
+        : `Your previous version:\n\n${step.output.trim()}`;
+    prompt += section(`Requested changes (round ${step.round})`, `${previous}\n\nFix the following:\n\n${step.feedback.at(-1)}`);
   }
   return prompt;
 }
