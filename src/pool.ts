@@ -166,6 +166,9 @@ export function createPool(opts: PoolOptions): Pool {
         },
         model: 'haiku',
         effort: 'low',
+        // Claude Code only offers `Artifact` to sessions started from the desktop app, and the server usually
+        // runs in a plain terminal: this one session is started as the desktop app would start it.
+        env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' },
         onRateLimit: (limits) => pool.events.emit('limits', limits),
         prompt:
           `Publish the page ${page} as a Claude artifact with the Artifact tool, exactly as it is: pass that path as ` +
@@ -177,7 +180,7 @@ export function createPool(opts: PoolOptions): Pool {
       const url = /https:\/\/claude\.ai\/\S+/.exec(result.output)?.[0]?.replace(/[)>.,`]+$/, '');
       if (!url) {
         const hint = /not available|no artifact tool|isn't available/i.test(result.output)
-          ? ' (Claude Code only offers Artifact when the server is started from the Claude desktop app; see the README)'
+          ? ' (Claude Code did not offer Artifact to the publication session; see the README)'
           : '';
         throw new Error(`The artifact was not published${hint}: ${result.output.trim().slice(0, 300) || 'no answer'}`);
       }

@@ -438,3 +438,16 @@ test('Director: an advisory action is accepted with its context files', () => {
   const unknown = parseDirectorReply('x ```action\n{"type":"create_task","kind":"mystery","description":"y"}\n```').action;
   assert.deepEqual(unknown, { type: 'create_task', description: 'y', approve_spec: false }, 'an unknown kind is ignored');
 });
+
+test('the agents shell sandbox denies credentials, limits the network and allows commits', async () => {
+  const { sandboxSettings } = await import('../src/runner.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'sbx-'));
+  const out = JSON.parse(sandboxSettings(dir, { AGENTS_POOL_ALLOWED_DOMAINS: 'example.org, ' })).sandbox;
+  assert.equal(out.enabled, true);
+  assert.equal(out.allowUnsandboxedCommands, false);
+  assert.ok(out.filesystem.denyRead.some((p: string) => p.endsWith('/.ssh')));
+  assert.ok(out.filesystem.denyRead.some((p: string) => p.endsWith('/data')), 'the pool data folder is protected');
+  assert.ok(out.network.allowedDomains.includes('registry.npmjs.org'));
+  assert.ok(out.network.allowedDomains.includes('example.org'));
+  assert.ok(!out.network.allowedDomains.includes('example.com'));
+});

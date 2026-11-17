@@ -1,4 +1,7 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import type { Role } from './roles.ts';
 import type { Effort, ModelTier, StepResult } from './types.ts';
@@ -16,12 +19,56 @@ export interface RunClaudeOptions {
   signal?: AbortSignal;
   /** Claude Code executable; `claude` from PATH by default. */
   bin?: string;
+  /** Extra environment variables for the agent's process. */
+  env?: Record<string, string>;
 }
 
 export interface PlanLimits {
   fiveHour: number | null;
   sevenDay: number | null;
   status: string;
+}
+
+
+const POOL_DATA = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
+/** Folders an agent's shell must never read: credentials and the pool's own database and access token. */
+const SECRET_PATHS = ['~/.ssh', '~/.aws', '~/.gnupg', '~/.config/gh', '~/.netrc', '~/.docker', '~/Library/Keychains', POOL_DATA];
+/** Hosts a shell may reach: package registries, so tests and installs work. Extend with AGENTS_POOL_ALLOWED_DOMAINS. */
+const DEFAULT_DOMAINS = ['registry.npmjs.org', 'registry.yarnpkg.com', 'pypi.org', 'files.pythonhosted.org'];
+
+/** The git directory shared by every worktree of the repository (commits write there). */
+function gitCommonDir(cwd: string): string | null {
+  try {
+    return execFileSync('git', ['-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The sandbox for an agent's shell (Claude Code's own): it can write only in its
+ * working folder and the repository's git directory, cannot read credentials,
+ * and reaches only the allowed hosts. Without it a Bash tool is a full shell as the user.
+ */
+export function sandboxSettings(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+  const extra = (env.AGENTS_POOL_ALLOWED_DOMAINS ?? '').split(',').map((d) => d.trim()).filter(Boolean);
+  const git = gitCommonDir(cwd);
+  return JSON.stringify({
+    sandbox: {
+      enabled: true,
+      autoAllowBashIfSandboxed: true,
+      allowUnsandboxedCommands: false,
+      filesystem: {
+        denyRead: SECRET_PATHS.map((p) => (p.startsWith('~/') ? join(homedir(), p.slice(2)) : p)),
+        // The git directory (commits) and the package caches (installs).
+        allowWrite: [...(git ? [git] : []), join(homedir(), '.npm'), join(homedir(), '.cache')],
+      },
+      network: { allowedDomains: [...DEFAULT_DOMAINS, ...extra] },
+    },
+  });
 }
 
 function oneLine(text: string, max = 140): string {
@@ -56,7 +103,8 @@ export function runClaude(opts: RunClaudeOptions): Promise<StepResult> {
     '--permission-mode', role.permissionMode,
     '--strict-mcp-config',
     // Without the user's global settings and plugins: the agent only gets what its role declares.
-    '--setting-sources', 'project,local',
+    // Not 'project': a cloned repository's own .claude/settings.json could define hooks that run here.
+    '--setting-sources', 'local',
     '--append-system-prompt', systemPrompt(role),
   ];
   const allowed = [...role.allowedTools];
@@ -64,11 +112,15 @@ export function runClaude(opts: RunClaudeOptions): Promise<StepResult> {
     args.push('--plugin-dir', role.pluginDir);
     allowed.push('Skill');
   }
+  const usesShell = allowed.some((t) => t === 'Bash' || t.startsWith('Bash('));
+  if (usesShell && opts.env?.AGENTS_POOL_SANDBOX !== 'off' && process.env.AGENTS_POOL_SANDBOX !== 'off') {
+    args.push('--settings', sandboxSettings(opts.cwd));
+  }
   if (role.disallowedTools.length) args.push('--disallowedTools', role.disallowedTools.join(','));
   if (allowed.length) args.push('--allowedTools', allowed.join(','));
 
   return new Promise((resolve) => {
-    const child = spawn(opts.bin ?? 'claude', args, { cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(opts.bin ?? 'claude', args, { cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...opts.env } });
     let stderr = '';
     let result: StepResult | null = null;
     const onAbort = () => child.kill('SIGTERM');

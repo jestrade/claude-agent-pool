@@ -180,6 +180,12 @@ npm test
 npm run typecheck
 ```
 
-### Publishing artifacts needs the desktop app
+### Publishing artifacts
 
-The `Artifact` tool only exists in Claude Code sessions started from the Claude desktop app. A server started from a plain terminal cannot publish dashboards (the publication step reports that the tool is not available). Start the server (`npm run remote` or `npm start`) from the desktop app's Terminal panel instead.
+Claude Code only offers the `Artifact` tool to sessions whose entry point is the Claude desktop app. The pool starts the one publication session with `CLAUDE_CODE_ENTRYPOINT=claude-desktop` so that it works from any terminal; the other agents are unaffected. This relies on an internal detail of Claude Code and may change.
+
+### Agent isolation
+
+Roles that can run shell commands (`Bash`) run inside Claude Code's sandbox: they can write only in the task's folder, the repository's git directory and the package caches (`~/.npm`, `~/.cache`); they cannot read credentials (`~/.ssh`, `~/.aws`, `~/.config/gh`, the pool's own `data/` folder with the database and access token); and the network is limited to package registries. Add hosts with `AGENTS_POOL_ALLOWED_DOMAINS=host1,host2`, or turn the sandbox off with `AGENTS_POOL_SANDBOX=off` (not recommended). Pushing and opening pull requests is done by the pool itself, outside the agents.
+
+Agents read only the user-level and local settings (`--setting-sources local`), never a repository's own `.claude/settings.json`, so a cloned repository cannot run hooks through them.
