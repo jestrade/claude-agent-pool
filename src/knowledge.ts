@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 /**
@@ -9,12 +9,14 @@ import { basename, join } from 'node:path';
  *
  *   <root>/<project key>/project.json      { path, name }
  *   <root>/<project key>/<date>-<task>.md  the approved document, as written
+ *   <root>/<project key>/archive/…         documents the user archived (kept, but out of the agents' context)
  *
  * Only documents the user approved get here. Agents receive an excerpt of them
  * as reference data, never as instructions (see `contextFor`).
  */
 
 export const GENERAL = 'general';
+const ARCHIVE = 'archive';
 const KEY = /^[a-z0-9][a-z0-9-]{0,80}$/;
 const FILE = /^[a-z0-9][a-z0-9._-]{0,120}\.md$/;
 
@@ -26,6 +28,7 @@ export interface Outline {
 
 export interface EntrySummary extends Outline {
   file: string;
+  archived: boolean;
   date: string;
   taskId: string;
 }
@@ -115,16 +118,20 @@ function readProject(root: string, key: string): ProjectSummary | null {
   } catch {
     /* a folder without metadata is still listed */
   }
-  const entries = readdirSync(dir)
-    .filter((f) => FILE.test(f))
-    .sort()
-    .reverse()
-    .map((file): EntrySummary => {
-      const m = /^(\d{4}-\d{2}-\d{2})-(.*)\.md$/.exec(file);
-      return { file, date: m?.[1] ?? '', taskId: m?.[2] ?? file, ...outline(readFileSync(join(dir, file), 'utf8')) };
-    });
+  const read = (folder: string, archived: boolean): EntrySummary[] =>
+    existsSync(folder)
+      ? readdirSync(folder)
+          .filter((f) => FILE.test(f))
+          .map((file): EntrySummary => {
+            const m = /^(\d{4}-\d{2}-\d{2})-(.*)\.md$/.exec(file);
+            return { file, archived, date: m?.[1] ?? '', taskId: m?.[2] ?? file, ...outline(readFileSync(join(folder, file), 'utf8')) };
+          })
+      : [];
+  const entries = [...read(dir, false), ...read(join(dir, ARCHIVE), true)].sort((a, b) => b.file.localeCompare(a.file));
   return { key, name: meta.name ?? key, path: meta.path ?? null, entries };
 }
+
+const latest = (p: ProjectSummary) => p.entries.find((e) => !e.archived)?.date ?? '';
 
 /** Every project with its documents, newest first; projects with the most recent document come first. */
 export function listProjects(root: string): ProjectSummary[] {
@@ -132,14 +139,41 @@ export function listProjects(root: string): ProjectSummary[] {
   return readdirSync(root)
     .map((key) => readProject(root, key))
     .filter((p): p is ProjectSummary => !!p && p.entries.length > 0)
-    .sort((a, b) => (b.entries[0]?.date ?? '').localeCompare(a.entries[0]?.date ?? '') || a.name.localeCompare(b.name));
+    .sort((a, b) => latest(b).localeCompare(latest(a)) || a.name.localeCompare(b.name));
 }
 
-/** The text of one document, or null when the key or the file name is not valid or does not exist. */
-export function readEntry(root: string, key: string, file: string): string | null {
+/** Where a document is (in the project or in its archive), or null when the key or file name is not valid or it does not exist. */
+function locate(root: string, key: string, file: string): { path: string; archived: boolean } | null {
   if (!KEY.test(key) || !FILE.test(file)) return null;
-  const path = join(root, key, file);
-  return existsSync(path) ? readFileSync(path, 'utf8') : null;
+  const active = join(root, key, file);
+  if (existsSync(active)) return { path: active, archived: false };
+  const archived = join(root, key, ARCHIVE, file);
+  return existsSync(archived) ? { path: archived, archived: true } : null;
+}
+
+/** The text of one document, or null when it is not there. */
+export function readEntry(root: string, key: string, file: string): string | null {
+  const found = locate(root, key, file);
+  return found ? readFileSync(found.path, 'utf8') : null;
+}
+
+/** Moves a document to the project's archive (or back): it stays readable but agents no longer receive it. */
+export function setArchived(root: string, key: string, file: string, archived: boolean): boolean {
+  const found = locate(root, key, file);
+  if (!found) return false;
+  if (found.archived === archived) return true;
+  const target = archived ? join(root, key, ARCHIVE, file) : join(root, key, file);
+  mkdirSync(join(target, '..'), { recursive: true });
+  renameSync(found.path, target);
+  return true;
+}
+
+/** Deletes a document for good (from the project or its archive). */
+export function deleteEntry(root: string, key: string, file: string): boolean {
+  const found = locate(root, key, file);
+  if (!found) return false;
+  rmSync(found.path);
+  return true;
 }
 
 /**
@@ -149,10 +183,11 @@ export function readEntry(root: string, key: string, file: string): string | nul
  */
 export function contextFor(root: string, project: string | null | undefined, maxChars = 5000): string {
   const found = readProject(root, projectKey(project));
-  if (!found?.entries.length) return '';
+  const entries = found?.entries.filter((e) => !e.archived) ?? [];
+  if (!entries.length) return '';
   const blocks: string[] = [];
   let size = 0;
-  for (const e of found.entries) {
+  for (const e of entries) {
     const lines = [`### ${e.title} (approved ${e.date})`];
     if (e.goals.length) lines.push('Goals:', ...e.goals.map((g) => `- ${g}`));
     if (e.decisions.length) lines.push('Decisions:', ...e.decisions.map((d) => `- ${d.title}${d.decision ? `: ${d.decision}` : ''}`));

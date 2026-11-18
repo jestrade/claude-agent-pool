@@ -204,6 +204,7 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 #profile { width: min(560px, 94vw); }
 #project-dialog { width: min(460px, 94vw); }
 #project-body { padding: 16px 18px; }
+#knowledge-body { padding: 20px 26px 24px; }
 #profile-body { padding: 16px 18px; }
 .profile-form { display: flex; flex-direction: column; gap: 8px; }
 .profile-form label, .avatar-label { font-size: 12px; color: var(--muted); margin-top: 4px; }
@@ -288,3 +289,9 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .markdown pre { background: var(--bg); padding: 10px; border-radius: 6px; overflow-x: auto; }
 .markdown code { font-size: 0.92em; }
 .markdown a { color: var(--accent); text-decoration: underline; }
+.kb-head { flex-wrap: wrap; }
+.kb-head .kb-title { flex: 1; min-width: 0; }
+.kb-actions { display: flex; gap: 6px; align-items: center; }
+.kb-entry.archived { opacity: .75; }
+.kb-archive { margin: 10px 0 4px; }
+.kb-archive > summary { cursor: pointer; color: var(--muted); font-size: 13px; }

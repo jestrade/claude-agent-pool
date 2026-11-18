@@ -37,13 +37,14 @@ function makeEnv(opts: { speechSupported?: boolean } = {}) {
   FakeRecognition.instances = [];
   const els: Record<string, any> = {};
   const el = (id: string) => (els[id] ??= {
-    id, value: '', textContent: id === 'hint' ? 'Enter sends' : '', attrs: {} as Record<string, string>,
+    id, value: '', textContent: '', attrs: {} as Record<string, string>,
     classes: new Set<string>(), submits: 0,
     classList: { toggle(c: string, on: boolean) { on ? el(id).classes.add(c) : el(id).classes.delete(c); } },
     setAttribute(k: string, v: string) { el(id).attrs[k] = v; },
     getAttribute(k: string) { return el(id).attrs[k]; },
     addEventListener() {},
     requestSubmit() { el(id).submits++; },
+    focus() { el(id).focused = (el(id).focused ?? 0) + 1; },
   });
   const speech = { cancels: 0, speaking: false, cancel() { speech.cancels++; } };
   const windowObj: Record<string, unknown> = { speechSynthesis: speech };
@@ -58,6 +59,7 @@ function makeEnv(opts: { speechSupported?: boolean } = {}) {
     updateOffice() {},
     voiceState: { listening: false },
     speak() {},
+    syncClear() {},
   };
   vm.createContext(ctx);
   for (const id of ['mic', 'hint', 'input', 'composer']) el(id);
@@ -139,7 +141,7 @@ test('criterion 3: browser-ended session restarts, keeps text, no duplication, n
   assert.equal(els.composer.submits, 0);
 });
 
-test('criterion 5 and 6: pressing the mic again stops, keeps text, and sends it', () => {
+test('criterion 5 and 6: pressing the mic again stops and keeps the text for the user to send', () => {
   const { els, api } = makeEnv();
   els.input.value = '';
   api.toggleMic();
@@ -153,7 +155,7 @@ test('criterion 5 and 6: pressing the mic again stops, keeps text, and sends it'
   assert.equal(els.mic.attrs['aria-pressed'], 'false');
   assert.equal(els.mic.textContent, 'Speak');
   assert.equal(els.input.value, 'send this', 'text stays in the input');
-  assert.equal(els.composer.submits, 1, 'sent once');
+  assert.equal(els.composer.submits, 0, 'nothing is sent until the user presses Send');
   assert.equal(api.recognition, null);
 });
 
@@ -167,7 +169,7 @@ test('criterion 6: stopping with no dictated text does not submit', () => {
   assert.equal(els.input.value, 'typed earlier');
 });
 
-test('criterion 6: stop after an automatic restart sends everything dictated', () => {
+test('criterion 6: stop after an automatic restart keeps everything dictated, unsent', () => {
   const { els, api } = makeEnv();
   api.toggleMic();
   FakeRecognition.instances[0].onresult!({ results: [res('alpha', true)] });
@@ -176,13 +178,13 @@ test('criterion 6: stop after an automatic restart sends everything dictated', (
   api.toggleMic(); // stop
   FakeRecognition.instances[1].onend!();
   assert.equal(els.input.value, 'alpha beta');
-  assert.equal(els.composer.submits, 1);
+  assert.equal(els.composer.submits, 0);
 });
 
 test('criterion 7: hint while listening says recording continues until pressed again', () => {
   const { els, api } = makeEnv();
   api.toggleMic();
-  assert.equal(els.hint.textContent, 'Listening. It keeps recording through pauses; press again to stop and send.');
+  assert.equal(els.hint.textContent, 'Listening. It keeps recording through pauses; press again to stop, then press Send.');
   assert.doesNotMatch(els.hint.textContent, /when you stop|cancel/i);
 });
 
@@ -191,7 +193,7 @@ test('criterion 7: hint returns to the default after stopping', () => {
   api.toggleMic();
   api.toggleMic();
   FakeRecognition.instances[0].onend!();
-  assert.equal(els.hint.textContent, 'Enter sends');
+  assert.equal(els.hint.textContent, '');
 });
 
 test('criterion 8: not-allowed error stops dictation with its message and no restart', () => {
@@ -229,7 +231,7 @@ test('criterion 8: no-speech during an automatic restart is not shown', () => {
   second.onerror!({ error: 'no-speech' });
   second.onend!();
   assert.equal(FakeRecognition.instances.length, 3, 'restarted again');
-  assert.equal(els.hint.textContent, 'Listening. It keeps recording through pauses; press again to stop and send.');
+  assert.equal(els.hint.textContent, 'Listening. It keeps recording through pauses; press again to stop, then press Send.');
   assert.equal(els.mic.attrs['aria-pressed'], 'true');
 });
 

@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { contextFor, listProjects, outline, projectKey, readEntry, saveEntry } from '../src/knowledge.ts';
+import { contextFor, deleteEntry, listProjects, outline, projectKey, readEntry, saveEntry, setArchived } from '../src/knowledge.ts';
 import { stepId } from '../src/pipeline.ts';
 import { createPool } from '../src/pool.ts';
 import { renderMarkdown } from '../public/markdown.js';
@@ -128,4 +128,28 @@ test('approving an advisory task saves it under its project and the next task of
   assert.match(prompts.analyst![1]!, /use a single status template/);
   assert.match(prompts.pmo![1]!, /Record every significant decision/);
   assert.match(prompts.documenter![1]!, /### D1\./, 'the document template is requested');
+});
+
+test('archived documents stay readable but leave the agents context; delete removes them for good', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-'));
+  const a = saveEntry(root, { project: '/work/alpha', taskId: 't1', markdown: DOC, date: new Date('2026-11-01') });
+  assert.match(contextFor(root, '/work/alpha'), /use a single status template/);
+
+  assert.equal(setArchived(root, a.key, a.file, true), true);
+  const entry = listProjects(root)[0]!.entries[0]!;
+  assert.equal(entry.archived, true);
+  assert.equal(contextFor(root, '/work/alpha'), '', 'archived work is not shared with the agents');
+  assert.match(readEntry(root, a.key, a.file)!, /Project office proposal/, 'still readable');
+
+  assert.equal(setArchived(root, a.key, a.file, false), true);
+  assert.equal(listProjects(root)[0]!.entries[0]!.archived, false);
+  assert.match(contextFor(root, '/work/alpha'), /single status template/);
+
+  assert.equal(setArchived(root, a.key, '../x.md', true), false);
+  assert.equal(deleteEntry(root, '..', a.file), false);
+  setArchived(root, a.key, a.file, true);
+  assert.equal(deleteEntry(root, a.key, a.file), true, 'an archived document can be deleted');
+  assert.equal(readEntry(root, a.key, a.file), null);
+  assert.deepEqual(listProjects(root), []);
+  assert.equal(deleteEntry(root, a.key, a.file), false, 'already gone');
 });

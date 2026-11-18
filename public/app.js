@@ -489,28 +489,75 @@ async function loadKnowledge() {
   renderKnowledge();
 }
 
+/** Archive / Restore and Delete for a document. Delete asks for a second click, in place, before it removes anything. */
+function knowledgeButtons(project, entry, onDone = () => {}) {
+  const run = async (action) => {
+    try {
+      knowledge = (await post(`/api/knowledge/${encodeURIComponent(project.key)}/${encodeURIComponent(entry.file)}/${action}`, {})).projects;
+      renderKnowledge();
+      onDone();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+  const del = h('button', { class: 'danger small-btn', type: 'button', title: 'Delete this document for good' }, 'Delete');
+  let armed = null;
+  del.addEventListener('click', () => {
+    if (armed) {
+      clearTimeout(armed);
+      run('delete');
+      return;
+    }
+    del.textContent = 'Confirm delete';
+    armed = setTimeout(() => {
+      armed = null;
+      del.textContent = 'Delete';
+    }, 4000);
+  });
+  return [
+    h('button', {
+      class: 'ghost small-btn', type: 'button',
+      title: entry.archived ? 'Bring it back to the project' : 'Hide it and stop sharing it with the agents',
+      onclick: () => run(entry.archived ? 'restore' : 'archive'),
+    }, entry.archived ? 'Restore' : 'Archive'),
+    del,
+  ];
+}
+
+function renderKnowledgeEntry(project, entry) {
+  return h('article', { class: `kb-entry${entry.archived ? ' archived' : ''}` },
+    h('div', { class: 'kb-head' },
+      h('button', { class: 'kb-title', type: 'button', onclick: () => openKnowledge(`${project.key}/${entry.file}`) }, entry.title),
+      h('span', { class: 'kb-date' }, entry.date),
+      h('span', { class: 'kb-actions' }, knowledgeButtons(project, entry))),
+    entry.goals.length
+      ? h('div', { class: 'kb-block' }, h('div', { class: 'kb-label' }, 'Goals'),
+          h('ul', {}, entry.goals.slice(0, 4).map((g) => h('li', {}, g))))
+      : null,
+    entry.decisions.length
+      ? h('div', { class: 'kb-block' }, h('div', { class: 'kb-label' }, `Decisions (${entry.decisions.length})`),
+          h('ul', {}, entry.decisions.slice(0, 6).map((d) => h('li', {}, d.title, d.decision ? h('span', { class: 'kb-why' }, ` — ${d.decision}`) : null))))
+      : null);
+}
+
 function renderKnowledge() {
-  const total = knowledge.reduce((n, p) => n + p.entries.length, 0);
+  const active = (p) => p.entries.filter((e) => !e.archived);
+  const total = knowledge.reduce((n, p) => n + active(p).length, 0);
   $('knowledge-count').textContent = total ? `(${total})` : '';
   $('knowledge').replaceChildren(
     ...(knowledge.length
-      ? knowledge.map((project, i) =>
-          h('details', { class: 'kb-project', open: i === 0 },
-            h('summary', {}, h('strong', {}, project.name), ` · ${project.entries.length} document${project.entries.length === 1 ? '' : 's'}`,
+      ? knowledge.map((project, i) => {
+          const archived = project.entries.filter((e) => e.archived);
+          return h('details', { class: 'kb-project', open: i === 0 },
+            h('summary', {}, h('strong', {}, project.name), ` · ${active(project).length} document${active(project).length === 1 ? '' : 's'}`,
               project.path ? h('span', { class: 'kb-path', title: project.path }, ` ${project.path}`) : null),
-            ...project.entries.map((entry) =>
-              h('article', { class: 'kb-entry' },
-                h('div', { class: 'kb-head' },
-                  h('button', { class: 'kb-title', type: 'button', onclick: () => openKnowledge(`${project.key}/${entry.file}`) }, entry.title),
-                  h('span', { class: 'kb-date' }, entry.date)),
-                entry.goals.length
-                  ? h('div', { class: 'kb-block' }, h('div', { class: 'kb-label' }, 'Goals'),
-                      h('ul', {}, entry.goals.slice(0, 4).map((g) => h('li', {}, g))))
-                  : null,
-                entry.decisions.length
-                  ? h('div', { class: 'kb-block' }, h('div', { class: 'kb-label' }, `Decisions (${entry.decisions.length})`),
-                      h('ul', {}, entry.decisions.slice(0, 6).map((d) => h('li', {}, d.title, d.decision ? h('span', { class: 'kb-why' }, ` — ${d.decision}`) : null))))
-                  : null))))
+            ...active(project).map((entry) => renderKnowledgeEntry(project, entry)),
+            archived.length
+              ? h('details', { class: 'kb-archive' },
+                  h('summary', {}, `Archived (${archived.length})`),
+                  ...archived.map((entry) => renderKnowledgeEntry(project, entry)))
+              : null);
+        })
       : [h('div', { class: 'empty' }, 'Approved advisory documents are kept here, by project: the goals set and why each decision was taken.')]),
   );
 }
@@ -526,14 +573,17 @@ async function openKnowledge(ref) {
     if (res.ok) markdown = (await res.json()).markdown;
   } catch { /* shown below */ }
   const project = knowledge.find((p) => p.key === key);
+  const entry = project?.entries.find((e) => e.file === file);
   const article = h('article', { class: 'markdown' });
   // The renderer escapes the text and emits only its own tags.
   if (markdown === null) article.textContent = 'This document could not be loaded.';
   else article.innerHTML = renderMarkdown(markdown);
   body.replaceChildren(
     h('div', { class: 'detail-head' },
-      h('div', { class: 'kb-label' }, project ? `${project.name} · ${file.slice(0, 10)}` : file),
-      h('button', { class: 'ghost', type: 'button', onclick: () => $('knowledge-dialog').close() }, 'Close')),
+      h('div', { class: 'kb-label' }, project ? `${project.name} · ${file.slice(0, 10)}${entry?.archived ? ' · archived' : ''}` : file),
+      h('div', { class: 'kb-actions' },
+        project && entry ? knowledgeButtons(project, entry, () => $('knowledge-dialog').close()) : null,
+        h('button', { class: 'ghost small-btn', type: 'button', onclick: () => $('knowledge-dialog').close() }, 'Close'))),
     article,
   );
 }
@@ -657,12 +707,26 @@ $('composer').addEventListener('submit', async (e) => {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
+  syncClear();
   try {
     await post('/api/chat', { text, project: $('project').value || null });
   } catch (err) {
     input.value = text;
+    syncClear();
     alert(err.message);
   }
+});
+
+/** The Clear button works only when there is text to clear. */
+function syncClear() {
+  $('clear-input').disabled = !$('input').value;
+}
+$('input').addEventListener('input', syncClear);
+$('clear-input').addEventListener('click', () => {
+  $('input').value = '';
+  syncClear();
+  resetDictation?.(); // text still being dictated must not come back
+  $('input').focus();
 });
 
 $('input').addEventListener('keydown', (e) => {
@@ -693,6 +757,8 @@ $('dictation-lang').addEventListener('change', (e) => {
 });
 const HINT = $('hint').textContent;
 let recognition = null;
+/** While dictating: forgets what was dictated so far (set by toggleMic). */
+let resetDictation = null;
 let speakReplies = false;
 try { speakReplies = localStorage.getItem('speak') === '1'; } catch { /* no storage */ }
 
@@ -748,7 +814,7 @@ function setListening(on, message) {
   mic.classList.toggle('listening', on);
   mic.setAttribute('aria-pressed', String(on));
   mic.textContent = on ? 'Listening…' : 'Speak';
-  $('hint').textContent = message || (on ? 'Listening. It keeps recording through pauses; press again to stop and send.' : HINT);
+  $('hint').textContent = message || (on ? 'Listening. It keeps recording through pauses; press again to stop, then press Send.' : HINT);
 }
 
 const MIC_ERRORS = {
@@ -759,7 +825,7 @@ const MIC_ERRORS = {
   network: 'Dictation needs an internet connection in this browser.',
 };
 
-/** Starts listening and keeps going through pauses; pressing again stops and sends the text to the Director. */
+/** Starts listening and keeps going through pauses; pressing again stops, leaving the text in the box until the user sends it. */
 function toggleMic() {
   if (!Recognition) return;
   if (recognition) {
@@ -769,7 +835,8 @@ function toggleMic() {
   }
   if (canSpeak) speechSynthesis.cancel();
   const input = $('input');
-  const before = input.value.trim();
+  let before = input.value.trim();
+  let discard = false; // the next end of a session drops what was dictated
   let committed = ''; // text from earlier sessions of this dictation
   let current = ''; // final + interim text of the running session
   let failure = '';
@@ -788,6 +855,7 @@ function toggleMic() {
       for (const result of e.results) current += result[0].transcript;
       current = current.trim();
       input.value = compose();
+      syncClear();
     };
     rec.onerror = (e) => {
       if (e.error === 'aborted') return;
@@ -795,7 +863,8 @@ function toggleMic() {
       failure = MIC_ERRORS[e.error] || `Dictation failed (${e.error}).`;
     };
     rec.onend = () => {
-      committed = (committed + ' ' + current).trim();
+      committed = discard ? '' : (committed + ' ' + current).trim();
+      discard = false;
       current = '';
       stopRequested = stopRequested || rec.stopRequested;
       if (!stopRequested && !failure) {
@@ -805,12 +874,20 @@ function toggleMic() {
         } catch { /* cannot restart: end the dictation */ }
       }
       recognition = null;
+      resetDictation = null;
       setListening(false, failure);
-      if (!failure && committed) $('composer').requestSubmit();
+      if (!failure && committed) input.focus(); // it is sent only when the user presses Send
     };
     rec.start();
   };
 
+  resetDictation = () => {
+    before = '';
+    committed = '';
+    current = '';
+    discard = true;
+    recognition?.abort(); // its end starts a fresh session
+  };
   setListening(true);
   begin();
 }
@@ -826,7 +903,7 @@ document.addEventListener('keydown', (e) => {
 if (!Recognition) {
   $('mic').disabled = true;
   $('mic').title = 'This browser does not support dictation. Use Chrome, Edge or Safari.';
-  $('hint').textContent = 'Enter sends · Shift+Enter new line';
+  $('hint').textContent = '';
 } else {
   $('mic').title = 'Dictate a message (Alt+M)';
 }

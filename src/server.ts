@@ -6,7 +6,7 @@ import { createAccess, loadToken } from './access.ts';
 import { ClickUpSync, clickUpConfigFromEnv } from './clickup.ts';
 import type { ChatMessage } from './db.ts';
 import { askDirector, type DirectorAction } from './director.ts';
-import { listProjects, readEntry } from './knowledge.ts';
+import { deleteEntry, listProjects, readEntry, setArchived } from './knowledge.ts';
 import { notify } from './notify.ts';
 import { createProject, discoverRepos, projectsDirs } from './projects.ts';
 import { createPool } from './pool.ts';
@@ -270,6 +270,14 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     store.addProject(path);
     broadcast({ type: 'projects', projects: allProjects() });
     return json(res, 200, { path });
+  }
+
+  const kbAction = /^\/api\/knowledge\/([a-z0-9-]+)\/([a-z0-9._-]+\.md)\/(archive|restore|delete)$/.exec(pathname);
+  if (kbAction) {
+    const [, key, file, action] = kbAction;
+    const done = action === 'delete' ? deleteEntry(pool.knowledgeDir, key!, file!) : setArchived(pool.knowledgeDir, key!, file!, action === 'archive');
+    if (!done) return json(res, 404, { error: 'Not found' });
+    return json(res, 200, { projects: listProjects(pool.knowledgeDir) });
   }
 
   const agent = /^\/api\/agents\/([a-z_]+)$/.exec(pathname);

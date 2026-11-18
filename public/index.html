@@ -30,12 +30,13 @@
         </div>
         <textarea id="input" rows="3" placeholder="Describe a task or ask what the team is doing…" required></textarea>
         <div class="composer-foot">
-          <span class="hint" id="hint">Enter sends · Shift+Enter new line · Alt+M microphone</span>
+          <span class="hint" id="hint" aria-live="polite"></span>
           <div class="send-row">
             <select id="dictation-lang" aria-label="Dictation language" title="Language you speak when dictating">
               <option value="en-US">English</option>
               <option value="es-ES">Español</option>
             </select>
+            <button type="button" class="ghost" id="clear-input" title="Clear the message" disabled>Clear</button>
             <button type="button" class="ghost mic" id="mic" aria-pressed="false">Speak</button>
             <button type="submit">Send</button>
           </div>
