@@ -6,6 +6,7 @@ import { createAccess, loadToken } from './access.ts';
 import { ClickUpSync, clickUpConfigFromEnv } from './clickup.ts';
 import type { ChatMessage } from './db.ts';
 import { askDirector, type DirectorAction } from './director.ts';
+import { listProjects, readEntry } from './knowledge.ts';
 import { notify } from './notify.ts';
 import { createProject, discoverRepos, projectsDirs } from './projects.ts';
 import { createPool } from './pool.ts';
@@ -23,6 +24,7 @@ const STATIC: Record<string, [file: string, type: string]> = {
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/office.js': ['office.js', 'text/javascript; charset=utf-8'],
   '/office-rooms.js': ['office-rooms.js', 'text/javascript; charset=utf-8'],
+  '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };
 
@@ -221,6 +223,12 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
       res.writeHead(200, { 'content-type': type, 'cache-control': 'max-age=3600' });
       res.end(file);
       return;
+    }
+    if (pathname === '/api/knowledge') return json(res, 200, { projects: listProjects(pool.knowledgeDir) });
+    const entry = /^\/api\/knowledge\/([a-z0-9-]+)\/([a-z0-9._-]+\.md)$/.exec(pathname);
+    if (entry) {
+      const markdown = readEntry(pool.knowledgeDir, entry[1]!, entry[2]!);
+      return markdown === null ? json(res, 404, { error: 'Not found' }) : json(res, 200, { markdown });
     }
     if (pathname === '/api/projects') return json(res, 200, { projects: allProjects() });
     if (pathname === '/api/state') return json(res, 200, snapshot());

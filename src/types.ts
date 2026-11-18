@@ -103,6 +103,10 @@ export interface Task {
   artifactUrl?: string;
   /** Advisory tasks: where the final document was saved. */
   documentPath?: string;
+  /** Advisory tasks: the project the analysis belongs to (a repository path); the knowledge base is organized by it. */
+  project?: string;
+  /** Advisory tasks: where the approved document is in the knowledge base (`<project key>/<file>`). */
+  knowledgeEntry?: string;
   /** When the user archived the task (finished tasks only); archived tasks live in the history. */
   archivedAt?: number;
 }

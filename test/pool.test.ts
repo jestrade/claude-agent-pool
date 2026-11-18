@@ -392,6 +392,7 @@ test('advisory task: process and metrics in parallel, the PMO Strategist combine
   const pool = createPool({
     root: ROOT,
     dbFile: ':memory:',
+    knowledgeDir: mkdtempSync(join(tmpdir(), 'kb-')),
     agent: async (opts) => {
       const role = opts.role.name;
       (prompts[role] ??= []).push(opts.prompt);

@@ -189,3 +189,9 @@ Claude Code only offers the `Artifact` tool to sessions whose entry point is the
 Roles that can run shell commands (`Bash`) run inside Claude Code's sandbox: they can write only in the task's folder, the repository's git directory and the package caches (`~/.npm`, `~/.cache`); they cannot read credentials (`~/.ssh`, `~/.aws`, `~/.config/gh`, the pool's own `data/` folder with the database and access token); and the network is limited to package registries. Add hosts with `AGENTS_POOL_ALLOWED_DOMAINS=host1,host2`, or turn the sandbox off with `AGENTS_POOL_SANDBOX=off` (not recommended). Pushing and opening pull requests is done by the pool itself, outside the agents.
 
 Agents read only the user-level and local settings (`--setting-sources local`), never a repository's own `.claude/settings.json`, so a cloned repository cannot run hooks through them.
+
+### Knowledge base
+
+When an advisory task is approved, its final document is also saved in `data/knowledge/<project>/`, organized by the project that was selected when the task was created (documents of tasks without a project go to "General"). The **Knowledge** section of the board lists them per project with the goals that were set and the decisions taken; opening one shows the full document.
+
+The final document has a fixed shape: Summary, Goals, Analysis, Proposal, Decisions and Open questions. Each decision records what was decided, why, the alternatives considered, the evidence and when to revisit it, so you can see why it was taken. The next advisory task of the same project receives the goals and decisions of the earlier documents (not their full text) as reference data, so the team builds on what was approved instead of starting over. Only documents you approved enter the base, and agents never read the folder themselves: it is outside their sandbox.

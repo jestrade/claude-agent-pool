@@ -1,0 +1,165 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+
+/**
+ * The knowledge base: the final documents of approved advisory tasks, kept per
+ * project so the team (and the user) can see what was analysed, which goals were
+ * set and why each decision was taken.
+ *
+ *   <root>/<project key>/project.json      { path, name }
+ *   <root>/<project key>/<date>-<task>.md  the approved document, as written
+ *
+ * Only documents the user approved get here. Agents receive an excerpt of them
+ * as reference data, never as instructions (see `contextFor`).
+ */
+
+export const GENERAL = 'general';
+const KEY = /^[a-z0-9][a-z0-9-]{0,80}$/;
+const FILE = /^[a-z0-9][a-z0-9._-]{0,120}\.md$/;
+
+export interface Outline {
+  title: string;
+  goals: string[];
+  decisions: { title: string; decision: string }[];
+}
+
+export interface EntrySummary extends Outline {
+  file: string;
+  date: string;
+  taskId: string;
+}
+
+export interface ProjectSummary {
+  key: string;
+  name: string;
+  path: string | null;
+  entries: EntrySummary[];
+}
+
+const slug = (text: string) =>
+  text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'project';
+
+/** A stable folder name for a project path (`general` when the task has no project). */
+export function projectKey(project: string | null | undefined): string {
+  if (!project) return GENERAL;
+  return `${slug(basename(project))}-${createHash('sha1').update(project).digest('hex').slice(0, 6)}`;
+}
+
+const headingOf = (line: string) => /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+
+/** Pulls the title, the goals and the decisions out of a document written with the advisory template. */
+export function outline(markdown: string): Outline {
+  const lines = markdown.split('\n');
+  let title = '';
+  const goals: string[] = [];
+  const decisions: Outline['decisions'] = [];
+  let section: 'goals' | 'decisions' | null = null;
+  let sectionLevel = 0;
+  let current: Outline['decisions'][number] | null = null;
+  let fenced = false;
+
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) fenced = !fenced;
+    if (fenced) continue;
+    const h = headingOf(line);
+    if (h) {
+      const level = h[1]!.length;
+      const text = h[2]!;
+      if (level === 1 && !title) title = text;
+      if (section && level <= sectionLevel) section = null;
+      if (/^(goals?|objectives?)\b/i.test(text)) [section, sectionLevel] = ['goals', level];
+      else if (/^decisions?\b/i.test(text)) [section, sectionLevel] = ['decisions', level];
+      else if (section === 'decisions' && level === sectionLevel + 1) {
+        current = { title: text.replace(/^D\d+[.:)]\s*/i, ''), decision: '' };
+        decisions.push(current);
+      }
+      continue;
+    }
+    if (section === 'goals') {
+      const item = /^\s*(?:[-*]|\d+[.)])\s+(.*\S)/.exec(line);
+      if (item) goals.push(item[1]!.replace(/\*\*/g, ''));
+    } else if (section === 'decisions' && current && !current.decision) {
+      const d = /^\s*(?:[-*]\s+)?\**Decision\**:?\**:?\s*(.*\S)/i.exec(line);
+      if (d) current.decision = d[1]!;
+    }
+  }
+  return { title: title || 'Untitled document', goals: goals.slice(0, 12), decisions };
+}
+
+/** Saves an approved document in the project's folder and returns its location. */
+export function saveEntry(
+  root: string,
+  entry: { project: string | null; taskId: string; markdown: string; date?: Date },
+): { key: string; file: string } {
+  const key = projectKey(entry.project);
+  const dir = join(root, key);
+  mkdirSync(dir, { recursive: true });
+  const meta = join(dir, 'project.json');
+  if (!existsSync(meta)) {
+    const name = entry.project ? basename(entry.project) : 'General';
+    writeFileSync(meta, JSON.stringify({ path: entry.project ?? null, name }, null, 2));
+  }
+  const date = (entry.date ?? new Date()).toISOString().slice(0, 10);
+  const file = `${date}-${slug(entry.taskId)}.md`;
+  writeFileSync(join(dir, file), `${entry.markdown.trim()}\n`);
+  return { key, file };
+}
+
+function readProject(root: string, key: string): ProjectSummary | null {
+  const dir = join(root, key);
+  if (!KEY.test(key) || !existsSync(dir)) return null;
+  let meta: { path?: string | null; name?: string } = {};
+  try {
+    meta = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
+  } catch {
+    /* a folder without metadata is still listed */
+  }
+  const entries = readdirSync(dir)
+    .filter((f) => FILE.test(f))
+    .sort()
+    .reverse()
+    .map((file): EntrySummary => {
+      const m = /^(\d{4}-\d{2}-\d{2})-(.*)\.md$/.exec(file);
+      return { file, date: m?.[1] ?? '', taskId: m?.[2] ?? file, ...outline(readFileSync(join(dir, file), 'utf8')) };
+    });
+  return { key, name: meta.name ?? key, path: meta.path ?? null, entries };
+}
+
+/** Every project with its documents, newest first; projects with the most recent document come first. */
+export function listProjects(root: string): ProjectSummary[] {
+  if (!existsSync(root)) return [];
+  return readdirSync(root)
+    .map((key) => readProject(root, key))
+    .filter((p): p is ProjectSummary => !!p && p.entries.length > 0)
+    .sort((a, b) => (b.entries[0]?.date ?? '').localeCompare(a.entries[0]?.date ?? '') || a.name.localeCompare(b.name));
+}
+
+/** The text of one document, or null when the key or the file name is not valid or does not exist. */
+export function readEntry(root: string, key: string, file: string): string | null {
+  if (!KEY.test(key) || !FILE.test(file)) return null;
+  const path = join(root, key, file);
+  return existsSync(path) ? readFileSync(path, 'utf8') : null;
+}
+
+/**
+ * What the agents of a new task of the same project are told about earlier
+ * approved documents: their goals and decisions (not the full text), newest
+ * first, within a size budget. Empty when there is nothing.
+ */
+export function contextFor(root: string, project: string | null | undefined, maxChars = 5000): string {
+  const found = readProject(root, projectKey(project));
+  if (!found?.entries.length) return '';
+  const blocks: string[] = [];
+  let size = 0;
+  for (const e of found.entries) {
+    const lines = [`### ${e.title} (approved ${e.date})`];
+    if (e.goals.length) lines.push('Goals:', ...e.goals.map((g) => `- ${g}`));
+    if (e.decisions.length) lines.push('Decisions:', ...e.decisions.map((d) => `- ${d.title}${d.decision ? `: ${d.decision}` : ''}`));
+    const block = lines.join('\n');
+    if (size + block.length > maxChars && blocks.length) break;
+    blocks.push(block.slice(0, maxChars));
+    size += block.length;
+  }
+  return blocks.join('\n\n');
+}

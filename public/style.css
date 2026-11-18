@@ -265,3 +265,26 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 #dictation-lang { padding: 3px 6px; font-size: 12px; }
 .office-tabs { margin-bottom: 8px; }
 .tab .count { margin-left: 6px; }
+
+/* Knowledge base */
+.kb-project { margin: 6px 0 10px; }
+.kb-project > summary { cursor: pointer; padding: 4px 0; }
+.kb-path { color: var(--muted); font-size: 12px; }
+.kb-entry { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: var(--panel); }
+.kb-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.kb-title { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+.kb-title:hover { text-decoration: underline; }
+.kb-date { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.kb-block { margin-top: 8px; }
+.kb-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.kb-block ul { margin: 4px 0 0; padding-left: 18px; }
+.kb-why { color: var(--muted); }
+#knowledge-dialog { width: min(820px, 94vw); max-height: 88vh; }
+.markdown { line-height: 1.55; overflow-wrap: anywhere; }
+.markdown h1 { font-size: 22px; } .markdown h2 { font-size: 18px; margin-top: 22px; } .markdown h3 { font-size: 15px; margin-top: 16px; }
+.markdown table { border-collapse: collapse; margin: 10px 0; display: block; overflow-x: auto; }
+.markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+.markdown blockquote { margin: 8px 0; padding: 2px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+.markdown pre { background: var(--bg); padding: 10px; border-radius: 6px; overflow-x: auto; }
+.markdown code { font-size: 0.92em; }
+.markdown a { color: var(--accent); text-decoration: underline; }

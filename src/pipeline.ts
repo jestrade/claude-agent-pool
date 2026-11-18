@@ -258,11 +258,11 @@ export function resumeTask(taskId: string, scheduler: Scheduler, maxRounds = 2):
 }
 
 /** The input for a step's agent: the task plus what earlier steps produced. */
-export function buildPrompt(step: Step, task: Task, scheduler: Scheduler, history = ''): string {
+export function buildPrompt(step: Step, task: Task, scheduler: Scheduler, history = '', knowledge = ''): string {
   const out = (key: string): string => {
     const s = scheduler.steps.get(stepId(task.id, key));
     return s && s.status !== 'skipped' ? s.output.trim() : '';
   };
   const section = (title: string, body: string) => (body ? `\n\n## ${title}\n\n${body}` : '');
-  return deliverableOf(task).prompt({ step, task, out, section, history });
+  return deliverableOf(task).prompt({ step, task, out, section, history, knowledge });
 }

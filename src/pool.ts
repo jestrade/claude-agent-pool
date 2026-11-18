@@ -14,6 +14,7 @@ import { loadRoles, withPreset, type Role } from './roles.ts';
 import { runClaude, type PlanLimits, type RunClaudeOptions } from './runner.ts';
 import { Scheduler } from './scheduler.ts';
 import { buildRolePlugin } from './skills.ts';
+import { contextFor, saveEntry } from './knowledge.ts';
 import { copySources } from './sources.ts';
 import type { RunContext, RunFn, Step, StepResult, Task, TaskKind, TaskSource } from './types.ts';
 import {
@@ -47,6 +48,8 @@ export interface PoolOptions {
   publish?: PublishFn;
   /** Replaces publishing the dashboard as a Claude artifact (for tests). */
   publishArtifact?: PublishArtifactFn;
+  /** Where the knowledge base lives; `<root>/data/knowledge` by default. */
+  knowledgeDir?: string;
 }
 
 export interface NewTask {
@@ -72,6 +75,8 @@ export interface Pool {
   events: EventEmitter;
   limits: PlanLimits | null;
   maxConcurrency: number;
+  /** The knowledge base: approved advisory documents, by project. */
+  knowledgeDir: string;
   createTask(input: NewTask): Task;
   cancelTask(taskId: string): void;
   /** Moves a finished task to the history, or back to the board. */
@@ -220,11 +225,17 @@ export function createPool(opts: PoolOptions): Pool {
       const file = join(task.workdir, 'proposal.md');
       writeFileSync(file, `${step.output.trim()}\n`);
       task.documentPath = file;
+      // The approved document also goes to the project's knowledge base, where it can be read and built upon.
+      const saved = saveEntry(knowledgeDir, { project: task.project ?? null, taskId: task.id, markdown: step.output });
+      task.knowledgeEntry = `${saved.key}/${saved.file}`;
       step.output = `${step.output.trim()}\n\nSaved: ${file}`;
     },
   };
 
+  const knowledgeDir = opts.knowledgeDir ?? join(opts.root, 'data', 'knowledge');
+
   const pool: Pool = {
+    knowledgeDir,
     roles,
     store,
     events,
@@ -291,6 +302,7 @@ export function createPool(opts: PoolOptions): Pool {
         createdAt: Date.now(),
         source: input.source,
         ...(folderTask ? { kind: input.kind, sources } : {}),
+        ...(input.kind === 'advisory' && input.repo ? { project: input.repo } : {}),
       };
       pool.scheduler.addTask(task, buildSteps(task, roles, { gates: input.gates }));
       return task;
@@ -417,7 +429,8 @@ export function createPool(opts: PoolOptions): Pool {
       if (step.parts?.length && step.round === 0) return integrate(step, task, ctx);
       if (step.part && !step.workdir) step.workdir = createPartWorktree(task, step.key);
       const history = step.key === 'triage' ? store.history() : '';
-      return launch(step, task, ctx, buildPrompt(step, task, pool.scheduler, history), step.workdir ?? task.workdir);
+      const knowledge = task.kind === 'advisory' ? contextFor(knowledgeDir, task.project) : '';
+      return launch(step, task, ctx, buildPrompt(step, task, pool.scheduler, history, knowledge), step.workdir ?? task.workdir);
     });
 
   pool.scheduler = new Scheduler({

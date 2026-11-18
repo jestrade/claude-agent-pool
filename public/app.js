@@ -1,5 +1,6 @@
 import { characterList, mountOffice, portrait } from './office.js';
 import { ROOMS, roomOfRole } from './office-rooms.js';
+import { renderMarkdown } from './markdown.js';
 
 const state = {
   tasks: new Map(),
@@ -280,6 +281,7 @@ function renderTask(task) {
       h('div', { class: 'task-actions' },
         task.prUrl ? h('a', { class: 'chip', href: task.prUrl, target: '_blank', rel: 'noopener' }, 'Pull request') : null,
         task.artifactUrl ? h('a', { class: 'chip', href: task.artifactUrl, target: '_blank', rel: 'noopener' }, 'Dashboard') : null,
+        task.knowledgeEntry ? h('button', { class: 'chip', type: 'button', title: 'Open the approved document', onclick: () => openKnowledge(task.knowledgeEntry) }, 'Document') : null,
         task.source ? h('a', { class: 'chip', href: task.source.url, target: '_blank', rel: 'noopener' }, 'ClickUp') : null,
         task.status === 'active'
           ? h('button', { class: 'danger small-btn', type: 'button', onclick: () => taskAction(task, 'cancel') }, 'Cancel')
@@ -471,6 +473,69 @@ function openProfile(roleName) {
     h('div', { class: 'approval-buttons' }, h('button', { type: 'submit' }, 'Save')));
   $('profile-body').replaceChildren(form);
   if (!$('profile').open) $('profile').showModal();
+}
+
+// ── Knowledge base ──────────────────────────────────────────────────────────
+
+let knowledge = [];
+
+async function loadKnowledge() {
+  try {
+    const res = await fetch('/api/knowledge');
+    knowledge = (await res.json()).projects ?? [];
+  } catch {
+    knowledge = [];
+  }
+  renderKnowledge();
+}
+
+function renderKnowledge() {
+  const total = knowledge.reduce((n, p) => n + p.entries.length, 0);
+  $('knowledge-count').textContent = total ? `(${total})` : '';
+  $('knowledge').replaceChildren(
+    ...(knowledge.length
+      ? knowledge.map((project, i) =>
+          h('details', { class: 'kb-project', open: i === 0 },
+            h('summary', {}, h('strong', {}, project.name), ` · ${project.entries.length} document${project.entries.length === 1 ? '' : 's'}`,
+              project.path ? h('span', { class: 'kb-path', title: project.path }, ` ${project.path}`) : null),
+            ...project.entries.map((entry) =>
+              h('article', { class: 'kb-entry' },
+                h('div', { class: 'kb-head' },
+                  h('button', { class: 'kb-title', type: 'button', onclick: () => openKnowledge(`${project.key}/${entry.file}`) }, entry.title),
+                  h('span', { class: 'kb-date' }, entry.date)),
+                entry.goals.length
+                  ? h('div', { class: 'kb-block' }, h('div', { class: 'kb-label' }, 'Goals'),
+                      h('ul', {}, entry.goals.slice(0, 4).map((g) => h('li', {}, g))))
+                  : null,
+                entry.decisions.length
+                  ? h('div', { class: 'kb-block' }, h('div', { class: 'kb-label' }, `Decisions (${entry.decisions.length})`),
+                      h('ul', {}, entry.decisions.slice(0, 6).map((d) => h('li', {}, d.title, d.decision ? h('span', { class: 'kb-why' }, ` — ${d.decision}`) : null))))
+                  : null))))
+      : [h('div', { class: 'empty' }, 'Approved advisory documents are kept here, by project: the goals set and why each decision was taken.')]),
+  );
+}
+
+async function openKnowledge(ref) {
+  const [key, file] = ref.split('/');
+  const body = $('knowledge-body');
+  body.replaceChildren(h('div', { class: 'empty' }, 'Loading…'));
+  if (!$('knowledge-dialog').open) $('knowledge-dialog').showModal();
+  let markdown = null;
+  try {
+    const res = await fetch(`/api/knowledge/${encodeURIComponent(key)}/${encodeURIComponent(file)}`);
+    if (res.ok) markdown = (await res.json()).markdown;
+  } catch { /* shown below */ }
+  const project = knowledge.find((p) => p.key === key);
+  const article = h('article', { class: 'markdown' });
+  // The renderer escapes the text and emits only its own tags.
+  if (markdown === null) article.textContent = 'This document could not be loaded.';
+  else article.innerHTML = renderMarkdown(markdown);
+  body.replaceChildren(
+    h('div', { class: 'detail-head' },
+      h('div', { class: 'kb-label' }, project ? `${project.name} · ${file.slice(0, 10)}` : file),
+      h('button', { class: 'ghost', type: 'button', onclick: () => $('knowledge-dialog').close() }, 'Close')),
+    article,
+  );
 }
 
 // ── Collapsible sections ────────────────────────────────────────────────────
@@ -806,6 +871,7 @@ function connect() {
   source.onopen = () => {
     $('conn').classList.add('on');
     loadState();
+    loadKnowledge();
   };
   source.onerror = () => $('conn').classList.remove('on');
   source.onmessage = (e) => {
@@ -826,6 +892,7 @@ function connect() {
       state.tasks.set(ev.task.id, ev.task);
       announceTask(ev.task, before);
       renderBoard();
+      if (ev.task.knowledgeEntry && !knowledge.some((p) => p.entries.some((e) => ev.task.knowledgeEntry.endsWith(`/${e.file}`)))) loadKnowledge();
     } else if (ev.type === 'activity') {
       const step = state.steps.get(ev.stepId);
       if (step) step.lastActivity = ev.text;
