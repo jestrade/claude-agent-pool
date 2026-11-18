@@ -748,7 +748,7 @@ function setListening(on, message) {
   mic.classList.toggle('listening', on);
   mic.setAttribute('aria-pressed', String(on));
   mic.textContent = on ? 'Listening…' : 'Speak';
-  $('hint').textContent = message || (on ? 'Speak now. It sends when you stop; press again to cancel.' : HINT);
+  $('hint').textContent = message || (on ? 'Listening. It keeps recording through pauses; press again to stop and send.' : HINT);
 }
 
 const MIC_ERRORS = {
@@ -759,41 +759,60 @@ const MIC_ERRORS = {
   network: 'Dictation needs an internet connection in this browser.',
 };
 
-/** Starts listening; when you stop speaking, the text is sent to the Director. */
+/** Starts listening and keeps going through pauses; pressing again stops and sends the text to the Director. */
 function toggleMic() {
   if (!Recognition) return;
   if (recognition) {
-    recognition.abort();
+    recognition.stopRequested = true;
+    recognition.stop();
     return;
   }
   if (canSpeak) speechSynthesis.cancel();
   const input = $('input');
   const before = input.value.trim();
-  let finalText = '';
+  let committed = ''; // text from earlier sessions of this dictation
+  let current = ''; // final + interim text of the running session
   let failure = '';
-  recognition = new Recognition();
-  recognition.lang = dictationLang;
-  recognition.interimResults = true;
-  recognition.continuous = false;
-  recognition.onresult = (e) => {
-    let interim = '';
-    finalText = '';
-    for (const result of e.results) {
-      if (result.isFinal) finalText += result[0].transcript;
-      else interim += result[0].transcript;
-    }
-    input.value = [before, (finalText + interim).trim()].filter(Boolean).join(' ');
+  let stopRequested = false;
+  const compose = () => [before, (committed + ' ' + current).trim()].filter(Boolean).join(' ');
+
+  const begin = () => {
+    const rec = new Recognition();
+    recognition = rec;
+    rec.lang = dictationLang;
+    rec.interimResults = true;
+    rec.continuous = true;
+    current = '';
+    rec.onresult = (e) => {
+      current = '';
+      for (const result of e.results) current += result[0].transcript;
+      current = current.trim();
+      input.value = compose();
+    };
+    rec.onerror = (e) => {
+      if (e.error === 'aborted') return;
+      if (e.error === 'no-speech' && (committed || current)) return;
+      failure = MIC_ERRORS[e.error] || `Dictation failed (${e.error}).`;
+    };
+    rec.onend = () => {
+      committed = (committed + ' ' + current).trim();
+      current = '';
+      stopRequested = stopRequested || rec.stopRequested;
+      if (!stopRequested && !failure) {
+        try {
+          begin();
+          return;
+        } catch { /* cannot restart: end the dictation */ }
+      }
+      recognition = null;
+      setListening(false, failure);
+      if (!failure && committed) $('composer').requestSubmit();
+    };
+    rec.start();
   };
-  recognition.onerror = (e) => {
-    if (e.error !== 'aborted') failure = MIC_ERRORS[e.error] || `Dictation failed (${e.error}).`;
-  };
-  recognition.onend = () => {
-    recognition = null;
-    setListening(false, failure);
-    if (!failure && finalText.trim()) $('composer').requestSubmit();
-  };
+
   setListening(true);
-  recognition.start();
+  begin();
 }
 
 $('mic').addEventListener('click', toggleMic);
