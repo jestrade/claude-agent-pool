@@ -43,7 +43,7 @@ triage → spec → research → tech design   ┐   (code tasks)
 - **Approvals:** a step can wait until you approve it or reject it with feedback.
 - **Integration:** the Integrator commits the approved changes on the task branch and writes the pull request. The branch is pushed and the pull request opened **only when you approve that step**.
 - **Cancel and resume:** a running task can be cancelled (its agents stop). A cancelled, failed or interrupted task resumes keeping the finished work; if it failed on rejections, it gets one more round.
-- **Voice:** the Speak button (Alt+M) dictates, and the Voice option reads replies and alerts aloud. It uses the browser's speech features; best in Chrome or Safari.
+- **Voice:** the Speak button (Alt+M) dictates (it keeps listening through pauses until you press it again, then sends), and the Voice option reads replies and alerts aloud. It uses the browser's speech features; best in Chrome or Safari.
 - **Notifications:** macOS notifications when a step needs your approval or a task finishes or fails (`AGENTS_POOL_NOTIFY=0` turns them off).
 
 ## Dashboards
