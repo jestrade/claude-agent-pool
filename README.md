@@ -44,7 +44,7 @@ triage → spec → research → tech design   ┐   (code tasks)
 - **Integration:** the Integrator commits the approved changes on the task branch and writes the pull request. The branch is pushed and the pull request opened **only when you approve that step**.
 - **Cancel and resume:** a running task can be cancelled (its agents stop). A cancelled, failed or interrupted task resumes keeping the finished work; if it failed on rejections, it gets one more round.
 - **Voice:** the Speak button (Alt+M) dictates (it keeps listening through pauses until you press it again; the text stays in the box until you press Send, and Clear empties it), and the Voice option reads replies and alerts aloud. It uses the browser's speech features; best in Chrome or Safari.
-- **Notifications:** macOS notifications when a step needs your approval or a task finishes or fails (`AGENTS_POOL_NOTIFY=0` turns them off).
+- **Notifications:** macOS notifications when a step needs your approval or a task finishes or fails (`AGENTS_POOL_NOTIFY=0` turns them off), and optional WhatsApp messages when a step needs your approval or a task is done (see [WhatsApp notifications](#whatsapp-notifications)).
 
 ## Dashboards
 
@@ -146,6 +146,37 @@ With these variables, the server watches a ClickUp list and creates in the pool 
 | `CLICKUP_DONE_STATUS` | Status to move the task to when it finishes (optional, e.g. `review`) |
 | `CLICKUP_INTERVAL` | Seconds between checks (default 60, minimum 15) |
 
+## WhatsApp notifications
+
+The pool can send a WhatsApp message to your phone when a step is waiting for your approval and when a task is done. It uses the **Twilio WhatsApp API**: one REST call with Node's built-in `fetch`, no extra dependency. The Meta WhatsApp Business Cloud API was not chosen because it needs a verified Meta business, a registered business number and pre-approved templates, which is too much setup for a personal tool.
+
+**What you need to provide**
+
+1. A Twilio account.
+2. The **Account SID** (Twilio Console → Account info).
+3. The **Auth Token**, as the environment variable `TWILIO_AUTH_TOKEN`. It is read only from the environment: it is never saved, logged or shown in the board.
+4. The **sender**: `whatsapp:+14155238886` for the Twilio Sandbox, or your Twilio-approved WhatsApp sender.
+5. **Your WhatsApp number** in international (E.164) format, e.g. `+34600111222`.
+6. The **sandbox join**: in the Twilio Console open Messaging → Try it out → Send a WhatsApp message, and from your phone send `join <code>` to `+1 415 523 8886` (the code is shown there). The join lasts about 72 hours; when messages stop arriving (Twilio error 63015), send it again. With an approved production sender there is no join, but WhatsApp's 24-hour window and template rules apply.
+
+**Setting it up**
+
+```sh
+export TWILIO_AUTH_TOKEN=your-auth-token
+npm start
+```
+
+Then click **WhatsApp** in the board's header, fill in the Account SID, the sender and your number, press **Save** and then **Send test message**. The result, or Twilio's error message, is shown in the dialog. The settings are saved in `data/whatsapp.json` (not versioned, readable only by you); the header shows `WhatsApp on` when everything is set.
+
+| Variable | |
+|---|---|
+| `TWILIO_AUTH_TOKEN` | Auth Token (required; environment only) |
+| `TWILIO_ACCOUNT_SID` | Account SID (optional; overrides the saved value) |
+| `TWILIO_WHATSAPP_FROM` | Sender, e.g. `whatsapp:+14155238886` (optional; overrides the saved value) |
+| `AGENTS_POOL_WHATSAPP_TO` | Your number, e.g. `+34600111222` (optional; overrides the saved value) |
+
+When a variable is set it wins over the value saved in the board, and that field is shown as "From env" and cannot be edited there. A message that cannot be sent is logged (`[whatsapp] …`) and never affects the pool or the macOS notification. Failed tasks are not sent to WhatsApp.
+
 ## Structure
 
 | Path | Contents |
@@ -159,7 +190,7 @@ With these variables, the server watches a ClickUp list and creates in the pool 
 | `src/skills.ts` | Builds each role's skills |
 | `src/workspace.ts` | Isolated git copies, part integration, push and pull request |
 | `src/director.ts` | The conversational Director |
-| `src/clickup.ts`, `src/notify.ts` | ClickUp integration and system notifications |
+| `src/clickup.ts`, `src/notify.ts`, `src/whatsapp.ts` | ClickUp integration, system notifications and WhatsApp messages (Twilio) |
 | `src/server.ts` | Local server and live events |
 | `public/office-rooms.js` | The office rooms: maps, desks, furniture, places for free time |
 | `src/projects.ts` | Finds your repositories and creates new local projects |
