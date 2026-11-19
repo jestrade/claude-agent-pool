@@ -165,6 +165,7 @@ button.small-btn { padding: 2px 10px; font-size: 12px; }
 .badge.s-cancelled, .badge.s-interrupted { color: var(--waiting); }
 .task-meta { color: var(--muted); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
 .task-meta.skipped { margin-top: 8px; }
+.task-prompt { color: var(--muted); font-size: 12px; margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-error { color: var(--failed); font-size: 12px; margin-top: 8px; }
 
 .graph { display: flex; align-items: stretch; gap: 0; margin-top: 12px; overflow-x: auto; padding-bottom: 4px; }

@@ -300,7 +300,8 @@ function renderTask(task) {
       : null,
     task.error ? h('div', { class: 'task-error' }, task.error) : null,
     h('div', { class: 'graph' }, columns),
-    skipped.length ? h('div', { class: 'task-meta skipped' }, `Not needed for this task: ${skipped.join(', ')}`) : null);
+    skipped.length ? h('div', { class: 'task-meta skipped' }, `Not needed for this task: ${skipped.join(', ')}`) : null,
+    task.prompt?.trim() ? h('div', { class: 'task-prompt' }, task.prompt) : null);
 }
 
 async function taskAction(task, action) {
