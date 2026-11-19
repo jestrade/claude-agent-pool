@@ -245,13 +245,14 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .form-error { color: var(--failed); font-size: 13px; margin-top: 4px; }
 
 /* ── Collapsible sections and task history ── */
-.fold { margin-top: 14px; }
-.fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
-.fold > summary::-webkit-details-marker { display: none; }
-.fold > summary::before { content: '▾'; color: var(--muted); font-size: 12px; width: 12px; }
-.fold:not([open]) > summary::before { content: '▸'; }
-.fold > summary h2 { margin: 0; }
-.fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.main-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 14px; overflow-x: auto; }
+.main-tab {
+  background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px;
+  padding: 8px 14px; color: var(--muted); font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.main-tab:hover { color: var(--text); }
+.main-tab.on { color: var(--text); border-bottom-color: var(--accent); }
+.main-tab .count { margin-left: 6px; }
 .count { color: var(--text); background: var(--chip); border-radius: 999px; padding: 0 7px; margin-left: 4px; font-size: 11px; }
 .count:empty { display: none; }
 .tasks-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }

@@ -249,6 +249,13 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
   const body = await readJson(req);
 
+  if (pathname === '/api/chat/clear') {
+    if (directorBusy) return json(res, 409, { error: 'The Director is answering. Try again in a moment.' });
+    store.clearChat();
+    broadcast({ type: 'chat-cleared' });
+    return json(res, 200, { ok: true });
+  }
+
   if (pathname === '/api/chat') {
     const text = String(body.text ?? '').trim();
     if (!text) return json(res, 400, { error: 'Empty message' });

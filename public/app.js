@@ -543,7 +543,7 @@ function renderKnowledgeEntry(project, entry) {
 function renderKnowledge() {
   const active = (p) => p.entries.filter((e) => !e.archived);
   const total = knowledge.reduce((n, p) => n + active(p).length, 0);
-  $('knowledge-count').textContent = total ? `(${total})` : '';
+  $('knowledge-count').textContent = total ? String(total) : '';
   $('knowledge').replaceChildren(
     ...(knowledge.length
       ? knowledge.map((project, i) => {
@@ -588,17 +588,35 @@ async function openKnowledge(ref) {
   );
 }
 
-// ── Collapsible sections ────────────────────────────────────────────────────
+// ── Board tabs ──────────────────────────────────────────────────────────────
 
-for (const fold of document.querySelectorAll('details.fold')) {
-  try {
-    const saved = localStorage.getItem(`fold-${fold.id}`);
-    if (saved !== null) fold.open = saved === '1';
-  } catch { /* no storage */ }
-  fold.addEventListener('toggle', () => {
-    try { localStorage.setItem(`fold-${fold.id}`, fold.open ? '1' : '0'); } catch { /* no storage */ }
+const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge'];
+
+function showTab(name, focus = false) {
+  for (const id of BOARD_TABS) {
+    const on = id === name;
+    const tab = $(`tab-${id}`);
+    tab.classList.toggle('on', on);
+    tab.setAttribute('aria-selected', String(on));
+    tab.tabIndex = on ? 0 : -1;
+    $(`panel-${id}`).hidden = !on;
+    if (on && focus) tab.focus();
+  }
+  try { localStorage.setItem('board-tab', name); } catch { /* no storage */ }
+}
+
+for (const id of BOARD_TABS) {
+  $(`tab-${id}`).addEventListener('click', () => showTab(id));
+  $(`tab-${id}`).addEventListener('keydown', (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    showTab(BOARD_TABS[(BOARD_TABS.indexOf(id) + step + BOARD_TABS.length) % BOARD_TABS.length], true);
   });
 }
+let savedTab = 'tasks';
+try { savedTab = localStorage.getItem('board-tab') || savedTab; } catch { /* no storage */ }
+showTab(BOARD_TABS.includes(savedTab) ? savedTab : 'tasks');
 
 // ── Chat ────────────────────────────────────────────────────────────────────
 
@@ -613,6 +631,7 @@ function renderChat() {
   );
   box.scrollTop = box.scrollHeight;
   $('typing').hidden = !state.directorBusy;
+  $('clear-chat').disabled = !state.chat.length || state.directorBusy;
   const director = profileOf('director');
   $('director-head').replaceChildren(avatar(director.avatar, 20), h('h2', {}, 'Director'));
 }
@@ -735,6 +754,31 @@ $('input').addEventListener('keydown', (e) => {
     $('composer').requestSubmit();
   }
 });
+
+// Clearing the conversation deletes it for good, so the button asks for a second click, in place.
+{
+  const button = $('clear-chat');
+  let armed = null;
+  button.addEventListener('click', async () => {
+    if (!armed) {
+      button.textContent = 'Confirm clear';
+      armed = setTimeout(() => {
+        armed = null;
+        button.textContent = 'Clear chat';
+      }, 4000);
+      return;
+    }
+    clearTimeout(armed);
+    armed = null;
+    button.textContent = 'Clear chat';
+    if (canSpeak) speechSynthesis.cancel();
+    try {
+      await post('/api/chat/clear', {});
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+}
 
 // ── Voice ───────────────────────────────────────────────────────────────────
 // Dictation and read-aloud with the browser's own speech features. Dictation
@@ -998,6 +1042,9 @@ function connect() {
         state.chat.push(ev.message);
         if (ev.message.from === 'director') speak(ev.message.text);
       }
+      renderChat();
+    } else if (ev.type === 'chat-cleared') {
+      state.chat = [];
       renderChat();
     } else if (ev.type === 'director') {
       state.directorBusy = ev.busy;

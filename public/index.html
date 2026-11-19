@@ -18,6 +18,7 @@
       <div class="chat-head">
         <div class="director-head" id="director-head"><h2>Director</h2></div>
         <span class="typing" id="typing" hidden>typing…</span>
+        <button type="button" class="ghost small" id="clear-chat" title="Delete the conversation with the Director" disabled>Clear chat</button>
         <button type="button" class="ghost small" id="speak-toggle" aria-pressed="false">Voice: off</button>
       </div>
       <div class="messages" id="messages" aria-live="polite"></div>
@@ -45,25 +46,27 @@
     </section>
 
     <section class="board">
-      <details class="fold" id="fold-office">
-        <summary><h2>Office</h2></summary>
+      <nav class="main-tabs" id="main-tabs" role="tablist" aria-label="Board sections">
+        <button type="button" class="main-tab" role="tab" id="tab-office" data-tab="office" aria-controls="panel-office">Office</button>
+        <button type="button" class="main-tab" role="tab" id="tab-agents" data-tab="agents" aria-controls="panel-agents">Agents</button>
+        <button type="button" class="main-tab" role="tab" id="tab-tasks" data-tab="tasks" aria-controls="panel-tasks">Tasks <span class="count" id="tasks-count"></span></button>
+        <button type="button" class="main-tab" role="tab" id="tab-knowledge" data-tab="knowledge" aria-controls="panel-knowledge">Knowledge <span class="count" id="knowledge-count"></span></button>
+      </nav>
+      <div class="panel" id="panel-office" role="tabpanel" aria-labelledby="tab-office" hidden>
         <div class="tabs office-tabs" id="office-tabs" role="tablist" aria-label="Office rooms"></div>
         <div class="office" id="office">
           <div class="office-scene" id="office-scene"></div>
         </div>
-      </details>
-      <details class="fold" id="fold-agents" open>
-        <summary><h2>Agents</h2></summary>
+      </div>
+      <div class="panel" id="panel-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
         <div class="agents" id="agents"></div>
-      </details>
-      <details class="fold" id="fold-tasks" open>
-        <summary><h2>Tasks <span class="count" id="tasks-count"></span></h2></summary>
+      </div>
+      <div class="panel" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" hidden>
         <div class="tasks" id="tasks"></div>
-      </details>
-      <details class="fold" id="fold-knowledge">
-        <summary><h2>Knowledge <span class="count" id="knowledge-count"></span></h2></summary>
+      </div>
+      <div class="panel" id="panel-knowledge" role="tabpanel" aria-labelledby="tab-knowledge" hidden>
         <div class="knowledge" id="knowledge"></div>
-      </details>
+      </div>
     </section>
   </main>
 

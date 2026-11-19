@@ -26,6 +26,8 @@ export interface Store {
   restore(scheduler: Scheduler): void;
   addChat(from: ChatMessage['from'], text: string): ChatMessage;
   chat(limit?: number): ChatMessage[];
+  /** Deletes the whole conversation with the Director. */
+  clearChat(): void;
   addProject(path: string): void;
   projects(): string[];
   /** Profiles customized by the user, by role name. */
@@ -134,6 +136,10 @@ export function openStore(file: string): Store {
       return rows.reverse().map((r) => ({
         id: Number(r.id), ts: Number(r.ts), from: String(r.sender) as ChatMessage['from'], text: String(r.text),
       }));
+    },
+
+    clearChat() {
+      db.prepare('DELETE FROM chat').run();
     },
 
     addProject(path) {

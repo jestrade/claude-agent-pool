@@ -452,3 +452,13 @@ test('the agents shell sandbox denies credentials, limits the network and allows
   assert.ok(out.network.allowedDomains.includes('example.org'));
   assert.ok(!out.network.allowedDomains.includes('example.com'));
 });
+
+test('the conversation with the Director can be cleared', () => {
+  const pool = createPool({ root: ROOT, dbFile: ':memory:', knowledgeDir: mkdtempSync(join(tmpdir(), 'kb-')) });
+  pool.store.addChat('user', 'hello');
+  pool.store.addChat('director', 'hi');
+  assert.equal(pool.store.chat().length, 2);
+  pool.store.clearChat();
+  assert.deepEqual(pool.store.chat(), []);
+  assert.equal(pool.store.addChat('user', 'again').text, 'again');
+});
