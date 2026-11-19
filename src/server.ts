@@ -11,6 +11,9 @@ import { notify } from './notify.ts';
 import { createProject, discoverRepos, projectsDirs } from './projects.ts';
 import { createPool } from './pool.ts';
 import type { Step, Task } from './types.ts';
+import {
+  formatApproval, formatDone, sendWhatsApp, SettingsError, shouldNotifyDone, shouldNotifyStep, TEST_MESSAGE, WhatsAppSettings,
+} from './whatsapp.ts';
 import { assertGitRepo } from './workspace.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,8 +66,11 @@ scheduler.on('task', (task: Task) => broadcast({ type: 'task', task }));
 scheduler.on('activity', (step: Step, text: string) => broadcast({ type: 'activity', stepId: step.id, text }));
 pool.events.on('limits', (limits) => broadcast({ type: 'limits', limits }));
 
-// ── System notifications ────────────────────────────────────────────────────
-// Only on state changes, not every time an event repeats.
+// ── System and WhatsApp notifications ───────────────────────────────────────
+// Only on state changes, not every time an event repeats. WhatsApp sends are
+// fire-and-forget: a failure is logged and never affects the pool.
+
+const whatsapp = new WhatsAppSettings(join(ROOT, 'data', 'whatsapp.json'));
 
 const lastStepStatus = new Map<string, Step['status']>();
 const lastTaskStatus = new Map<string, Task['status']>();
@@ -74,9 +80,11 @@ for (const t of scheduler.tasks.values()) lastTaskStatus.set(t.id, t.status);
 scheduler.on('step', (step: Step) => {
   const before = lastStepStatus.get(step.id);
   lastStepStatus.set(step.id, step.status);
-  if (step.status === 'awaiting_approval' && before !== 'awaiting_approval') {
+  if (shouldNotifyStep(before, step.status)) {
     const name = pool.profiles()[step.role]?.name ?? step.title;
     notify('Agent pool', `${name} (${step.title}) is waiting for your approval`);
+    const taskTitle = scheduler.tasks.get(step.taskId)?.title ?? '';
+    void sendWhatsApp(whatsapp.config(), formatApproval(name, step.title, taskTitle));
   }
 });
 scheduler.on('task', (task: Task) => {
@@ -84,6 +92,7 @@ scheduler.on('task', (task: Task) => {
   lastTaskStatus.set(task.id, task.status);
   if (before !== 'active') return;
   if (task.status === 'done') notify('Task done', task.title);
+  if (shouldNotifyDone(before, task.status)) void sendWhatsApp(whatsapp.config(), formatDone(task.title));
   if (task.status === 'failed') notify('Task failed', task.title);
 });
 
@@ -232,6 +241,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     }
     if (pathname === '/api/projects') return json(res, 200, { projects: allProjects() });
     if (pathname === '/api/state') return json(res, 200, snapshot());
+    if (pathname === '/api/whatsapp') return json(res, 200, whatsapp.publicStatus());
     if (pathname === '/api/events') {
       res.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
@@ -248,6 +258,22 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
 
   if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
   const body = await readJson(req);
+
+  if (pathname === '/api/whatsapp') {
+    try {
+      const field = (k: string) => (typeof body[k] === 'string' ? body[k] : undefined);
+      return json(res, 200, whatsapp.save({ accountSid: field('accountSid'), from: field('from'), to: field('to') }));
+    } catch (err) {
+      if (err instanceof SettingsError) return json(res, 400, { error: err.message, field: err.field });
+      throw err;
+    }
+  }
+
+  if (pathname === '/api/whatsapp/test') {
+    const cfg = whatsapp.config();
+    if (!cfg) return json(res, 200, { ok: false, error: `Not configured. Missing: ${whatsapp.publicStatus().missing.join(', ')}` });
+    return json(res, 200, await sendWhatsApp(cfg, TEST_MESSAGE));
+  }
 
   if (pathname === '/api/chat/clear') {
     if (directorBusy) return json(res, 409, { error: 'The Director is answering. Try again in a moment.' });

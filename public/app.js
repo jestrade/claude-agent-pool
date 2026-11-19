@@ -13,6 +13,7 @@ const state = {
   maxConcurrency: 0,
   directorBusy: false,
   clickUp: null,
+  whatsapp: null,
 };
 let openStepId = null;
 
@@ -197,6 +198,10 @@ function renderMeters() {
     state.clickUp?.enabled
       ? h('span', { class: 'meter', title: state.clickUp.error || `List ${state.clickUp.listId}` }, 'ClickUp ',
           h('b', { class: state.clickUp.error ? 'warn' : '' }, state.clickUp.error ? 'error' : 'connected'))
+      : null,
+    state.whatsapp
+      ? h('span', { class: 'meter', title: state.whatsapp.configured ? 'WhatsApp notifications are on' : 'WhatsApp notifications are not configured' },
+          'WhatsApp ', h('b', {}, state.whatsapp.configured ? 'on' : 'off'))
       : null,
   ].filter(Boolean));
 }
@@ -717,6 +722,176 @@ function openProjectDialog(mode) {
   field.focus();
 }
 
+// ── WhatsApp notifications ──────────────────────────────────────────────────
+
+async function loadWhatsApp() {
+  const res = await fetch('/api/whatsapp');
+  if (!res.ok) throw new Error(`Error ${res.status}`);
+  state.whatsapp = await res.json();
+  renderMeters();
+  return state.whatsapp;
+}
+
+const WA_FIELDS = [
+  { key: 'accountSid', label: 'Account SID', type: 'text', env: 'TWILIO_ACCOUNT_SID', placeholder: 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' },
+  { key: 'from', label: 'Sender (Twilio WhatsApp number)', type: 'text', env: 'TWILIO_WHATSAPP_FROM', placeholder: 'whatsapp:+14155238886', hint: 'Sandbox number or your approved sender.' },
+  { key: 'to', label: 'Your WhatsApp number', type: 'tel', env: 'AGENTS_POOL_WHATSAPP_TO', placeholder: '+34600111222', hint: 'International format, starting with +.' },
+];
+const E164 = /^\+\d{8,15}$/;
+const normalizeNumber = (v) => v.trim().replace(/^whatsapp:/i, '').replace(/[\s().-]/g, '');
+
+async function openWhatsApp() {
+  $('whatsapp-body').replaceChildren(h('div', { class: 'empty' }, 'Loading…'));
+  if (!$('whatsapp-dialog').open) $('whatsapp-dialog').showModal();
+  try {
+    renderWhatsApp(await loadWhatsApp());
+  } catch {
+    $('whatsapp-body').replaceChildren(
+      h('div', { class: 'detail-head' }, h('h3', {}, 'WhatsApp notifications'),
+        h('button', { class: 'ghost', type: 'button', onclick: () => $('whatsapp-dialog').close() }, 'Close')),
+      h('div', { class: 'form-error', role: 'alert' }, 'Could not load the WhatsApp settings. Close and try again.'));
+  }
+}
+
+function renderWhatsApp(status) {
+  const inputs = {};
+  const errors = {};
+  const groups = WA_FIELDS.map((f) => {
+    const fromEnv = status.fromEnv[f.key];
+    const id = `wa-${f.key}`;
+    const hintText = fromEnv ? `Set by ${f.env}. Unset it to edit here.` : f.hint;
+    errors[f.key] = h('div', { class: 'form-error', id: `${id}-error`, role: 'alert', hidden: true });
+    inputs[f.key] = h('input', {
+      type: f.type, id, autocomplete: 'off', spellcheck: false, maxlength: 80, placeholder: f.placeholder,
+      disabled: fromEnv, 'aria-describedby': hintText ? `${id}-hint` : null,
+      oninput: () => onEdit(f.key),
+    });
+    inputs[f.key].value = status[f.key] ?? '';
+    return [
+      h('label', { for: id, class: 'wa-label' }, f.label, fromEnv ? h('span', { class: 'chip' }, 'From env') : null),
+      inputs[f.key],
+      hintText ? h('div', { class: 'hint', id: `${id}-hint` }, hintText) : null,
+      errors[f.key],
+    ];
+  });
+  const saved = () => Object.fromEntries(WA_FIELDS.map((f) => [f.key, state.whatsapp[f.key] ?? '']));
+  const dirty = () => WA_FIELDS.some((f) => !status.fromEnv[f.key] && inputs[f.key].value.trim() !== saved()[f.key]);
+
+  const statusLine = h('div', { class: 'wa-status', 'aria-live': 'polite' });
+  const setStatus = (kind, text) => {
+    statusLine.replaceChildren(text ? h('div', { class: kind === 'error' ? 'form-error' : kind === 'ok' ? 'form-ok' : 'hint', role: kind === 'error' ? 'alert' : null }, text) : '');
+  };
+  const idleStatus = () => {
+    const s = state.whatsapp;
+    if (dirty()) return setStatus('hint', 'Save before testing. The test uses saved settings.');
+    if (s.configured) return setStatus('hint', '');
+    if (!s.accountSid && !s.from && !s.to) return setStatus('hint', 'Not configured yet. Fill in the fields and save.');
+    setStatus('hint', `Missing: ${s.missing.join(', ')}`);
+  };
+
+  const testButton = h('button', { type: 'button', class: 'ghost' }, 'Send test message');
+  const saveButton = h('button', { type: 'submit' }, 'Save');
+  const syncTest = () => { testButton.disabled = !state.whatsapp.configured || dirty(); };
+  const clearFieldError = (key) => {
+    errors[key].hidden = true;
+    inputs[key].removeAttribute('aria-invalid');
+    const hint = inputs[key].getAttribute('aria-describedby')?.split(' ').filter((i) => !i.endsWith('-error')).join(' ');
+    if (hint) inputs[key].setAttribute('aria-describedby', hint); else inputs[key].removeAttribute('aria-describedby');
+  };
+  const showFieldError = (key, message) => {
+    errors[key].textContent = message;
+    errors[key].hidden = false;
+    inputs[key].setAttribute('aria-invalid', 'true');
+    const ids = [inputs[key].getAttribute('aria-describedby'), errors[key].id].filter(Boolean).join(' ');
+    inputs[key].setAttribute('aria-describedby', ids);
+    inputs[key].focus();
+  };
+  function onEdit(key) {
+    clearFieldError(key);
+    idleStatus();
+    syncTest();
+  }
+
+  testButton.addEventListener('click', async () => {
+    testButton.disabled = true;
+    testButton.textContent = 'Sending…';
+    setStatus('hint', 'Sending…');
+    try {
+      const result = await post('/api/whatsapp/test', {});
+      if (result.ok) setStatus('ok', 'Test message sent. Check WhatsApp on your phone.');
+      else setStatus('error', result.error || 'The test message could not be sent.');
+    } catch (err) {
+      setStatus('error', `Could not send the test message: ${err.message}`);
+    } finally {
+      testButton.textContent = 'Send test message';
+      syncTest();
+    }
+  });
+
+  const form = h('form', {
+    class: 'profile-form',
+    novalidate: true,
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const body = {};
+      for (const f of WA_FIELDS) {
+        if (status.fromEnv[f.key]) continue;
+        clearFieldError(f.key);
+        body[f.key] = inputs[f.key].value.trim();
+      }
+      for (const key of ['from', 'to']) {
+        if (body[key] && !E164.test(normalizeNumber(body[key]))) {
+          return showFieldError(key, 'Use international format: + then 8 to 15 digits, e.g. +34600111222');
+        }
+      }
+      saveButton.disabled = true;
+      saveButton.textContent = 'Saving…';
+      try {
+        state.whatsapp = await post('/api/whatsapp', body);
+        renderMeters();
+        for (const f of WA_FIELDS) inputs[f.key].value = state.whatsapp[f.key] ?? '';
+        idleStatus();
+        if (state.whatsapp.configured) setStatus('ok', 'Saved.');
+        else statusLine.prepend(h('div', { class: 'form-ok' }, 'Saved.'));
+      } catch (err) {
+        const field = WA_FIELDS.find((f) => err.field === f.key);
+        if (field) showFieldError(field.key, err.message);
+        else setStatus('error', `Could not save: ${err.message}`);
+      } finally {
+        saveButton.disabled = false;
+        saveButton.textContent = 'Save';
+        syncTest();
+      }
+    },
+  },
+    h('div', { class: 'detail-head' },
+      h('h3', {}, 'WhatsApp notifications'),
+      h('button', { class: 'ghost', type: 'button', onclick: () => $('whatsapp-dialog').close() }, 'Close')),
+    h('div', { class: 'detail-meta' }, 'Get a WhatsApp message when a step needs your approval or a task is done.'),
+    ...groups.flat(),
+    h('div', { class: 'wa-label', id: 'wa-token-label' }, 'Auth Token',
+      h('span', { class: status.tokenConfigured ? 'badge token-set' : 'badge' }, status.tokenConfigured ? 'Set' : 'Not set')),
+    h('div', { class: 'hint' }, 'Read from TWILIO_AUTH_TOKEN. It is never saved or shown here.'),
+    h('details', { class: 'setup' },
+      h('summary', {}, 'How to set up Twilio WhatsApp'),
+      h('ol', {},
+        h('li', {}, 'Create a Twilio account and copy the Account SID.'),
+        h('li', {}, 'Open the WhatsApp Sandbox in the Twilio Console. From your phone, send ', h('code', {}, 'join <code>'),
+          ' to +1 415 523 8886. The code is shown in the Console.'),
+        h('li', {}, 'Enter the Account SID, the sender ', h('code', {}, 'whatsapp:+14155238886'), ', and your number here.'),
+        h('li', {}, 'Set ', h('code', {}, 'TWILIO_AUTH_TOKEN'), ' in the environment before starting the pool.'),
+        h('li', {}, 'Press “Send test message”.')),
+      h('p', { class: 'hint' }, 'The sandbox join lasts about 72 hours. Rejoin when messages stop arriving.')),
+    statusLine,
+    h('div', { class: 'approval-buttons' }, testButton, saveButton));
+  $('whatsapp-body').replaceChildren(form);
+  idleStatus();
+  syncTest();
+  (WA_FIELDS.map((f) => inputs[f.key]).find((i) => !i.disabled) ?? testButton).focus();
+}
+
+$('whatsapp-open').addEventListener('click', openWhatsApp);
+
 $('new-project').addEventListener('click', () => openProjectDialog('new'));
 $('add-project').addEventListener('click', () => openProjectDialog('add'));
 
@@ -981,7 +1156,7 @@ async function post(url, body) {
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { field: data.field });
   return data;
 }
 
@@ -1012,6 +1187,7 @@ function connect() {
     $('conn').classList.add('on');
     loadState();
     loadKnowledge();
+    loadWhatsApp().catch(() => {});
   };
   source.onerror = () => $('conn').classList.remove('on');
   source.onmessage = (e) => {
