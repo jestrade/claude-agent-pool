@@ -6,9 +6,9 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning src/server.ts",
+    "start": "node --disable-warning=ExperimentalWarning src/interfaces/server.ts",
     "remote": "node scripts/remote.mjs",
-    "task": "node --disable-warning=ExperimentalWarning src/cli.ts",
+    "task": "node --disable-warning=ExperimentalWarning src/interfaces/cli.ts",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

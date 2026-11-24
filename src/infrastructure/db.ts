@@ -1,8 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Scheduler } from './scheduler.ts';
-import type { Step, Task } from './types.ts';
+import type { Scheduler } from '../domain/scheduler.ts';
+import type { Step, Task } from '../domain/types.ts';
 
 export interface ChatMessage {
   id: number;

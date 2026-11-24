@@ -1,7 +1,7 @@
 import { isEffort, isModelTier } from './models.ts';
 import type { Role } from './roles.ts';
 import type { Scheduler } from './scheduler.ts';
-import { deliverableOf } from './deliverables.ts';
+import { deliverableOf } from './deliverables/index.ts';
 import type { DevPart, Step, Task, Verdict } from './types.ts';
 
 /**

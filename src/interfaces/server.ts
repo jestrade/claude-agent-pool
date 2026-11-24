@@ -1,0 +1,94 @@
+import { createServer } from 'node:http';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createDirectorChat } from '../application/director-chat.ts';
+import { createPool } from '../application/pool/pool.ts';
+import { createAccess, loadToken } from '../infrastructure/access.ts';
+import { discoverRepos, projectsDirs } from '../infrastructure/projects.ts';
+import { ClickUpSync, clickUpConfigFromEnv } from '../integrations/clickup.ts';
+import { watchNotifications } from '../integrations/notifications.ts';
+import { WhatsAppSettings } from '../integrations/whatsapp/settings.ts';
+import type { AppContext } from './http/context.ts';
+import { createEventHub, forwardPoolEvents } from './http/events.ts';
+import { dispatch, json } from './http/http.ts';
+import { chatRoutes } from './http/routes/chat.ts';
+import { knowledgeRoutes } from './http/routes/knowledge.ts';
+import { projectRoutes } from './http/routes/projects.ts';
+import { stateRoutes } from './http/routes/state.ts';
+import { staticRoutes } from './http/routes/static.ts';
+import { taskRoutes } from './http/routes/tasks.ts';
+import { whatsappRoutes } from './http/routes/whatsapp.ts';
+
+// ── Configuration ───────────────────────────────────────────────────────────
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PORT = Number(process.env.PORT ?? 4317);
+const REMOTE_HOSTS = (process.env.AGENTS_POOL_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
+const TOKEN = REMOTE_HOSTS.length ? loadToken(join(ROOT, 'data', 'remote-token')) : null;
+const checkAccess = createAccess({ port: PORT, allowedHosts: REMOTE_HOSTS, token: TOKEN });
+const PROJECT_DIRS = projectsDirs(dirname(ROOT));
+
+// ── Composition ─────────────────────────────────────────────────────────────
+
+const pool = createPool({
+  root: ROOT,
+  maxConcurrency: Number(process.env.AGENTS_POOL_CONCURRENCY ?? 3),
+});
+const hub = createEventHub();
+forwardPoolEvents(pool, hub);
+
+const whatsapp = new WhatsAppSettings(join(ROOT, 'data', 'whatsapp.json'));
+watchNotifications({ scheduler: pool.scheduler, nameOf: (role) => pool.profiles()[role]?.name, whatsapp });
+
+const clickUpConfig = clickUpConfigFromEnv();
+const clickUp = clickUpConfig ? new ClickUpSync(clickUpConfig, pool) : null;
+
+const ctx: AppContext = {
+  pool,
+  hub,
+  chat: createDirectorChat(pool, (event) => hub.broadcast(event)),
+  whatsapp,
+  clickUp,
+  projectDirs: PROJECT_DIRS,
+  allProjects() {
+    const registered = pool.store.projects();
+    const found = discoverRepos(PROJECT_DIRS).filter((p) => !registered.includes(p));
+    return [...registered, ...found].sort((a, b) => a.localeCompare(b));
+  },
+};
+
+const routes = [
+  ...staticRoutes(ROOT),
+  ...stateRoutes(ctx),
+  ...knowledgeRoutes(ctx),
+  ...projectRoutes(ctx),
+  ...whatsappRoutes(ctx),
+  ...chatRoutes(ctx),
+  ...taskRoutes(ctx),
+];
+
+// ── HTTP ────────────────────────────────────────────────────────────────────
+
+const server = createServer((req, res) => {
+  const access = checkAccess(req);
+  if (!access.ok) return json(res, access.status, { error: access.message });
+  if (access.setCookie) res.setHeader('set-cookie', access.setCookie);
+  if (access.redirect) {
+    res.writeHead(303, { location: access.redirect, 'cache-control': 'no-store' });
+    res.end();
+    return;
+  }
+  dispatch(routes, req, res).catch((err: unknown) => {
+    if (!res.headersSent) json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+    else res.end();
+  });
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Agent pool at http://localhost:${PORT}`);
+  if (TOKEN) console.log(`Remote access: ${REMOTE_HOSTS.map((h) => `https://${h}/?token=${TOKEN}`).join('  ')}`);
+  if (clickUp) {
+    clickUp.start();
+    console.log(`ClickUp: watching list ${clickUpConfig!.listId} (tag "${clickUpConfig!.tag}")`);
+  }
+});

@@ -1,8 +1,8 @@
 import { tmpdir } from 'node:os';
-import type { ChatMessage } from './db.ts';
-import type { Pool } from './pool.ts';
-import { runClaude } from './runner.ts';
-import type { Step } from './types.ts';
+import type { ChatMessage } from '../infrastructure/db.ts';
+import type { Pool } from './pool/pool.ts';
+import { runClaude } from '../infrastructure/runner.ts';
+import type { Step } from '../domain/types.ts';
 
 export type DirectorAction =
   | { type: 'create_task'; description: string; approve_spec?: boolean; kind?: 'dashboard' | 'advisory'; sources?: string[] }

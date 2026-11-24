@@ -3,10 +3,10 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  checkAccount, formatApproval, formatDone, formatFailed, isE164, messagePayload, normalizeNumber, resolveConfig, sendWhatsApp, SettingsError,
-  shouldNotifyDone, shouldNotifyFailed, shouldNotifyStep, WhatsAppSettings, type WhatsAppConfig,
-} from '../src/whatsapp.ts';
+import { checkAccount, messagePayload, sendWhatsApp } from '../src/integrations/whatsapp/client.ts';
+import { formatApproval, formatDone, formatFailed } from '../src/integrations/whatsapp/messages.ts';
+import { isE164, normalizeNumber, resolveConfig, SettingsError, WhatsAppSettings, type WhatsAppConfig } from '../src/integrations/whatsapp/settings.ts';
+import { shouldNotifyDone, shouldNotifyFailed, shouldNotifyStep } from '../src/integrations/notifications.ts';
 
 const TOKEN = 'EAAG-sekret-token-123';
 const CFG: WhatsAppConfig = {
