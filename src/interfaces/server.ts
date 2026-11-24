@@ -7,6 +7,10 @@ import { createAccess, loadToken } from '../infrastructure/access.ts';
 import { discoverRepos, projectsDirs } from '../infrastructure/projects.ts';
 import { ClickUpSync, clickUpConfigFromEnv } from '../integrations/clickup.ts';
 import { watchNotifications } from '../integrations/notifications.ts';
+import { gmailChannel } from '../integrations/gmail/channel.ts';
+import { GmailSettings } from '../integrations/gmail/settings.ts';
+import { macosChannel } from '../integrations/notify.ts';
+import { whatsappChannel } from '../integrations/whatsapp/channel.ts';
 import { WhatsAppSettings } from '../integrations/whatsapp/settings.ts';
 import type { AppContext } from './http/context.ts';
 import { createEventHub, forwardPoolEvents } from './http/events.ts';
@@ -17,6 +21,7 @@ import { projectRoutes } from './http/routes/projects.ts';
 import { stateRoutes } from './http/routes/state.ts';
 import { staticRoutes } from './http/routes/static.ts';
 import { taskRoutes } from './http/routes/tasks.ts';
+import { gmailRoutes } from './http/routes/gmail.ts';
 import { whatsappRoutes } from './http/routes/whatsapp.ts';
 
 // ── Configuration ───────────────────────────────────────────────────────────
@@ -38,7 +43,12 @@ const hub = createEventHub();
 forwardPoolEvents(pool, hub);
 
 const whatsapp = new WhatsAppSettings(join(ROOT, 'data', 'whatsapp.json'));
-watchNotifications({ scheduler: pool.scheduler, nameOf: (role) => pool.profiles()[role]?.name, whatsapp });
+const gmail = new GmailSettings(join(ROOT, 'data', 'gmail.json'));
+watchNotifications({
+  scheduler: pool.scheduler,
+  nameOf: (role) => pool.profiles()[role]?.name,
+  channels: [macosChannel, whatsappChannel(whatsapp), gmailChannel(gmail)],
+});
 
 const clickUpConfig = clickUpConfigFromEnv();
 const clickUp = clickUpConfig ? new ClickUpSync(clickUpConfig, pool) : null;
@@ -48,6 +58,7 @@ const ctx: AppContext = {
   hub,
   chat: createDirectorChat(pool, (event) => hub.broadcast(event)),
   whatsapp,
+  gmail,
   clickUp,
   projectDirs: PROJECT_DIRS,
   allProjects() {
@@ -63,6 +74,7 @@ const routes = [
   ...knowledgeRoutes(ctx),
   ...projectRoutes(ctx),
   ...whatsappRoutes(ctx),
+  ...gmailRoutes(ctx),
   ...chatRoutes(ctx),
   ...taskRoutes(ctx),
 ];

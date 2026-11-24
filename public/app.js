@@ -14,6 +14,7 @@ const state = {
   directorBusy: false,
   clickUp: null,
   whatsapp: null,
+  gmail: null,
 };
 let openStepId = null;
 
@@ -202,6 +203,10 @@ function renderMeters() {
     state.whatsapp
       ? h('span', { class: 'meter', title: state.whatsapp.configured ? 'WhatsApp notifications are on' : 'WhatsApp notifications are not configured' },
           'WhatsApp ', h('b', {}, state.whatsapp.configured ? 'on' : 'off'))
+      : null,
+    state.gmail
+      ? h('span', { class: 'meter', title: state.gmail.configured ? 'Gmail notifications are on' : 'Gmail notifications are not configured' },
+          'Gmail ', h('b', {}, state.gmail.configured ? 'on' : 'off'))
       : null,
   ].filter(Boolean));
 }
@@ -895,6 +900,154 @@ function renderWhatsApp(status) {
 
 $('whatsapp-open').addEventListener('click', openWhatsApp);
 
+// ── Gmail notifications ─────────────────────────────────────────────────────
+
+async function loadGmail() {
+  const res = await fetch('/api/gmail');
+  if (!res.ok) throw new Error(`Error ${res.status}`);
+  state.gmail = await res.json();
+  renderMeters();
+  return state.gmail;
+}
+
+const GMAIL_FIELDS = [
+  { key: 'user', label: 'Gmail address', type: 'email', env: 'GMAIL_USER', placeholder: 'you@gmail.com', hint: 'The account that sends the emails and owns the app password.' },
+  { key: 'to', label: 'Send to (optional)', type: 'email', env: 'AGENTS_POOL_EMAIL_TO', placeholder: 'you@gmail.com', hint: 'Leave empty to send to the Gmail address above.' },
+];
+const EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+
+async function openGmail() {
+  $('gmail-body').replaceChildren(h('div', { class: 'empty' }, 'Loading…'));
+  if (!$('gmail-dialog').open) $('gmail-dialog').showModal();
+  try {
+    renderGmail(await loadGmail());
+  } catch {
+    $('gmail-body').replaceChildren(
+      h('div', { class: 'detail-head' }, h('h3', {}, 'Gmail notifications'),
+        h('button', { class: 'ghost', type: 'button', onclick: () => $('gmail-dialog').close() }, 'Close')),
+      h('div', { class: 'form-error', role: 'alert' }, 'Could not load the Gmail settings. Close and try again.'));
+  }
+}
+
+function renderGmail(status) {
+  const inputs = {};
+  const errors = {};
+  const groups = GMAIL_FIELDS.map((f) => {
+    const fromEnv = status.fromEnv[f.key];
+    const id = `gm-${f.key}`;
+    const hintText = fromEnv ? `Set by ${f.env}. Unset it to edit here.` : f.hint;
+    errors[f.key] = h('div', { class: 'form-error', id: `${id}-error`, role: 'alert', hidden: true });
+    inputs[f.key] = h('input', {
+      type: f.type, id, autocomplete: 'off', spellcheck: false, maxlength: 254, placeholder: f.placeholder,
+      disabled: fromEnv, 'aria-describedby': `${id}-hint`,
+      oninput: () => { errors[f.key].hidden = true; inputs[f.key].removeAttribute('aria-invalid'); idleStatus(); syncTest(); },
+    });
+    inputs[f.key].value = status[f.key] ?? '';
+    return [
+      h('label', { for: id, class: 'wa-label' }, f.label, fromEnv ? h('span', { class: 'chip' }, 'From env') : null),
+      inputs[f.key],
+      h('div', { class: 'hint', id: `${id}-hint` }, hintText),
+      errors[f.key],
+    ];
+  });
+  const dirty = () => GMAIL_FIELDS.some((f) => !status.fromEnv[f.key] && inputs[f.key].value.trim() !== (state.gmail[f.key] ?? ''));
+
+  const statusLine = h('div', { class: 'wa-status', 'aria-live': 'polite' });
+  const setStatus = (kind, text) => {
+    statusLine.replaceChildren(text ? h('div', { class: kind === 'error' ? 'form-error' : kind === 'ok' ? 'form-ok' : 'hint', role: kind === 'error' ? 'alert' : null }, text) : '');
+  };
+  const idleStatus = () => {
+    const s = state.gmail;
+    if (dirty()) return setStatus('hint', 'Save before testing. The test uses saved settings.');
+    setStatus('hint', s.configured ? '' : `Missing: ${s.missing.join(', ')}`);
+  };
+
+  const testButton = h('button', { type: 'button', class: 'ghost' }, 'Send test email');
+  const saveButton = h('button', { type: 'submit' }, 'Save');
+  const syncTest = () => { testButton.disabled = !state.gmail.configured || dirty(); };
+
+  testButton.addEventListener('click', async () => {
+    testButton.disabled = true;
+    testButton.textContent = 'Sending…';
+    setStatus('hint', 'Sending…');
+    try {
+      const result = await post('/api/gmail/test', {});
+      if (result.ok) setStatus('ok', `Test email sent to ${result.to}. Check the inbox (and spam).`);
+      else setStatus('error', result.error || 'The test email could not be sent.');
+    } catch (err) {
+      setStatus('error', `Could not send the test email: ${err.message}`);
+    } finally {
+      testButton.textContent = 'Send test email';
+      syncTest();
+    }
+  });
+
+  const showFieldError = (key, message) => {
+    errors[key].textContent = message;
+    errors[key].hidden = false;
+    inputs[key].setAttribute('aria-invalid', 'true');
+    inputs[key].focus();
+  };
+
+  const form = h('form', {
+    class: 'profile-form',
+    novalidate: true,
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const body = {};
+      for (const f of GMAIL_FIELDS) {
+        if (status.fromEnv[f.key]) continue;
+        errors[f.key].hidden = true;
+        body[f.key] = inputs[f.key].value.trim();
+        if (body[f.key] && !EMAIL_RE.test(body[f.key])) return showFieldError(f.key, 'Use a full email address, e.g. you@gmail.com');
+      }
+      saveButton.disabled = true;
+      saveButton.textContent = 'Saving…';
+      try {
+        state.gmail = await post('/api/gmail', body);
+        renderMeters();
+        for (const f of GMAIL_FIELDS) inputs[f.key].value = state.gmail[f.key] ?? '';
+        idleStatus();
+        if (state.gmail.configured) setStatus('ok', 'Saved.');
+        else statusLine.prepend(h('div', { class: 'form-ok' }, 'Saved.'));
+      } catch (err) {
+        const field = GMAIL_FIELDS.find((f) => err.field === f.key);
+        if (field) showFieldError(field.key, err.message);
+        else setStatus('error', `Could not save: ${err.message}`);
+      } finally {
+        saveButton.disabled = false;
+        saveButton.textContent = 'Save';
+        syncTest();
+      }
+    },
+  },
+    h('div', { class: 'detail-head' },
+      h('h3', {}, 'Gmail notifications'),
+      h('button', { class: 'ghost', type: 'button', onclick: () => $('gmail-dialog').close() }, 'Close')),
+    h('div', { class: 'detail-meta' }, 'Get an email when a step needs your approval or a task is done or fails.'),
+    ...groups.flat(),
+    h('div', { class: 'wa-label' }, 'App password',
+      h('span', { class: status.passwordConfigured ? 'badge token-set' : 'badge' }, status.passwordConfigured ? 'Set' : 'Not set')),
+    h('div', { class: 'hint' }, 'Read from GMAIL_APP_PASSWORD. It is never saved or shown here.'),
+    h('details', { class: 'setup' },
+      h('summary', {}, 'How to create a Gmail app password'),
+      h('ol', {},
+        h('li', {}, 'In your Google Account, turn on ', h('b', {}, '2-Step Verification'), ' (Security).'),
+        h('li', {}, 'Open ', h('b', {}, 'App passwords'), ' (search for it in your Google Account) and create one named “Agent pool”.'),
+        h('li', {}, 'Copy the 16 letters (spaces do not matter) and set them as ', h('code', {}, 'GMAIL_APP_PASSWORD'),
+          ' in the environment before starting the pool.'),
+        h('li', {}, 'Fill in your Gmail address above, save, and press “Send test email”.')),
+      h('p', { class: 'hint' }, 'Emails go through smtp.gmail.com. Revoke the app password in your Google Account to stop them.')),
+    statusLine,
+    h('div', { class: 'approval-buttons' }, testButton, saveButton));
+  $('gmail-body').replaceChildren(form);
+  idleStatus();
+  syncTest();
+  (GMAIL_FIELDS.map((f) => inputs[f.key]).find((i) => !i.disabled) ?? testButton).focus();
+}
+
+$('gmail-open').addEventListener('click', openGmail);
+
 $('new-project').addEventListener('click', () => openProjectDialog('new'));
 $('add-project').addEventListener('click', () => openProjectDialog('add'));
 
@@ -1191,6 +1344,7 @@ function connect() {
     loadState();
     loadKnowledge();
     loadWhatsApp().catch(() => {});
+    loadGmail().catch(() => {});
   };
   source.onerror = () => $('conn').classList.remove('on');
   source.onmessage = (e) => {

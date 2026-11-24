@@ -1,6 +1,7 @@
 import type { DirectorChat } from '../../application/director-chat.ts';
 import type { Pool } from '../../application/pool/pool.ts';
 import type { ClickUpSync } from '../../integrations/clickup.ts';
+import type { GmailSettings } from '../../integrations/gmail/settings.ts';
 import type { WhatsAppSettings } from '../../integrations/whatsapp/settings.ts';
 import type { EventHub } from './events.ts';
 
@@ -10,6 +11,7 @@ export interface AppContext {
   hub: EventHub;
   chat: DirectorChat;
   whatsapp: WhatsAppSettings;
+  gmail: GmailSettings;
   clickUp: ClickUpSync | null;
   /** The folders where the user's projects live; the first one is where new projects are created. */
   projectDirs: string[];

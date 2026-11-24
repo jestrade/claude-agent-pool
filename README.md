@@ -44,7 +44,7 @@ triage → spec → research → tech design   ┐   (code tasks)
 - **Integration:** the Integrator commits the approved changes on the task branch and writes the pull request. The branch is pushed and the pull request opened **only when you approve that step**.
 - **Cancel and resume:** a running task can be cancelled (its agents stop). A cancelled, failed or interrupted task resumes keeping the finished work; if it failed on rejections, it gets one more round.
 - **Voice:** the Speak button (Alt+M) dictates (it keeps listening through pauses until you press it again; the text stays in the box until you press Send, and Clear empties it), and the Voice option reads replies and alerts aloud. It uses the browser's speech features; best in Chrome or Safari.
-- **Notifications:** macOS notifications when a step needs your approval or a task finishes or fails (`AGENTS_POOL_NOTIFY=0` turns them off), and optional WhatsApp messages when a step needs your approval or a task is done or fails (see [WhatsApp notifications](#whatsapp-notifications)).
+- **Notifications:** macOS notifications when a step needs your approval or a task finishes or fails (`AGENTS_POOL_NOTIFY=0` turns them off), and optional WhatsApp messages and Gmail emails when a step needs your approval or a task is done or fails (see [WhatsApp notifications](#whatsapp-notifications) and [Gmail notifications](#gmail-notifications)).
 
 ## Dashboards
 
@@ -186,6 +186,31 @@ Then click **WhatsApp** in the board's header, fill in the phone number ID, your
 
 When a variable is set it wins over the value saved in the board, and that field is shown as "From env" and cannot be edited there. A message that cannot be sent is logged (`[whatsapp] …`) with Meta's error code and a hint for the common ones, and never affects the pool or the macOS notification. A task that fails sends a message too; cancelled and interrupted tasks do not.
 
+## Gmail notifications
+
+The pool can email you when a step is waiting for your approval and when a task is done or fails, one email per event. It signs in to `smtp.gmail.com` (port 465, TLS) with a Google **app password**. There is no extra dependency: the pool speaks the few SMTP commands it needs.
+
+**What you need**
+
+1. A Google account with **2-Step Verification** turned on.
+2. An **app password**: Google Account → Security → App passwords, create one named "Agent pool". Set it as the environment variable `GMAIL_APP_PASSWORD` (the four groups of four letters, spaces do not matter). It is read only from the environment: never saved, logged or shown in the board. Revoking it in your Google Account stops the emails.
+3. Your **Gmail address**, and optionally another address to send to (by default the emails go to yourself).
+
+```sh
+export GMAIL_APP_PASSWORD=your-app-password
+npm start
+```
+
+Then click **Gmail** in the board's header, fill in the address, press **Save** and then **Send test email**. The settings are saved in `data/gmail.json` (not versioned, readable only by you); the header shows `Gmail on` when the address and the password are set.
+
+| Variable                | |
+| ----------------------- | ------------------------------------------------------------ |
+| `GMAIL_APP_PASSWORD`    | App password (required; environment only)                    |
+| `GMAIL_USER`            | Gmail address (optional; overrides the saved value)          |
+| `AGENTS_POOL_EMAIL_TO`  | Recipient, default the Gmail address (optional; overrides the saved value) |
+
+An email that cannot be sent is logged (`[gmail] …`) with the server's reply and a hint for a rejected password, and never affects the pool or the other channels.
+
 ## Structure
 
 Dependencies point inwards: `interfaces` → `application` → `domain`; `infrastructure` and `integrations` depend on `domain` (and `integrations` on `application` types), never the other way round.
@@ -197,7 +222,7 @@ Dependencies point inwards: `interfaces` → `application` → `domain`; `infras
 | `src/application/pool/`                              | The pool: `pool.ts` wires everything; `task-factory`, `closers` (what approving the last step does per kind), `artifact-publisher`, `part-integration` and `profiles` |
 | `src/application/`                                   | `director.ts` (the conversational Director) and `director-chat.ts` (its message queue and actions) |
 | `src/infrastructure/`                                | Outside world: `db`, `runner` (starts Claude Code), `workspace` (isolated git copies, push, PR), `skills`, `sources`, `knowledge`, `projects` (finds repositories, creates projects), `access` (token) |
-| `src/integrations/`                                  | ClickUp, macOS notifications, `notifications.ts` (when to tell the user) and `whatsapp/` (settings, Meta client, messages) |
+| `src/integrations/`                                  | ClickUp; `notifications.ts` (when to tell the user) and `channel.ts` (the `NotificationChannel` each way of telling implements); the channels: macOS (`notify.ts`), `whatsapp/` (settings, Meta client, messages) and `gmail/` (settings, SMTP client, messages) |
 | `src/interfaces/`                                    | Entry points: `server.ts` (configuration and wiring), `cli.ts`, and `http/` (route table, live events, one file per resource in `routes/`) |
 | `public/office-rooms.js`                             | The office rooms: maps, desks, furniture, places for free time                                |
 | `public/office-dog.js`                               | Leia, the Projects office's dog: its pixel art and how it moves                               |

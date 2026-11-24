@@ -207,7 +207,7 @@ dialog {
 }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 #profile { width: min(560px, 94vw); }
-#project-dialog, #whatsapp-dialog { width: min(460px, 94vw); }
+#project-dialog, #whatsapp-dialog, #gmail-dialog { width: min(460px, 94vw); }
 #whatsapp-body { padding: 16px 18px; }
 #project-body { padding: 16px 18px; }
 #knowledge-body { padding: 20px 26px 24px; }

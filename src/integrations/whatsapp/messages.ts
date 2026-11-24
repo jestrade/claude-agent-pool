@@ -1,3 +1,5 @@
+import type { NotificationEvent } from '../channel.ts';
+
 const MAX_TEXT = 300;
 
 export const clean = (s: string) => String(s).replace(/\s+/g, ' ').trim();
@@ -14,6 +16,14 @@ export function formatDone(task: string): string {
 
 export function formatFailed(task: string): string {
   return cap(`Agent pool: task failed: ${clean(task)}`);
+}
+
+export function formatEvent(event: NotificationEvent): string {
+  switch (event.kind) {
+    case 'approval': return formatApproval(event.agent, event.step, event.task);
+    case 'done': return formatDone(event.task);
+    case 'failed': return formatFailed(event.task);
+  }
 }
 
 export const TEST_MESSAGE = 'Agent pool: test message. WhatsApp notifications are working.';
