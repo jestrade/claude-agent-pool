@@ -46,20 +46,29 @@ const wrap = (s: string) => s.replace(/.{1,76}/g, '$&\r\n').trimEnd();
 /** A header value that is plain ASCII goes as is; anything else as an RFC 2047 encoded word. */
 const header = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`);
 
-/** The RFC 5322 message: headers, then the body as base64. */
+/** The RFC 5322 message: headers, then the body as base64 (text only, or text and HTML as alternatives). */
 export function buildMessage(cfg: GmailConfig, email: Email, now: Date = new Date()): string {
   const domain = cfg.user.split('@')[1] ?? 'localhost';
-  return [
+  const boundary = `=_pool_${randomUUID()}`;
+  const part = (type: string, body: string) => [`Content-Type: ${type}; charset=UTF-8`, 'Content-Transfer-Encoding: base64', '', wrap(b64(body))];
+  const common = [
     `From: Agent pool <${cfg.user}>`,
     `To: ${cfg.to}`,
     `Subject: ${header(email.subject.replace(/\s+/g, ' ').trim())}`,
     `Date: ${now.toUTCString()}`,
     `Message-ID: <${randomUUID()}@${domain}>`,
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: base64',
+  ];
+  if (email.html === undefined) return [...common, ...part('text/plain', email.text)].join('\r\n');
+  return [
+    ...common,
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
     '',
-    wrap(b64(email.text)),
+    `--${boundary}`,
+    ...part('text/plain', email.text),
+    `--${boundary}`,
+    ...part('text/html', email.html),
+    `--${boundary}--`,
   ].join('\r\n');
 }
 

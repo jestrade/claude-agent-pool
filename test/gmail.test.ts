@@ -91,6 +91,28 @@ test('Gmail: a subject with non-ASCII characters is encoded, and a long body is 
   assert.ok(lines.length > 1 && lines.every((l) => l.length <= 76));
 });
 
+test('Gmail: a failed task email carries an HTML version, escaped, with the text as fallback', () => {
+  const email = formatEmail({ kind: 'failed', task: 'Fix <b>login</b> & "co"' });
+  assert.ok(email.html?.includes('Fix &lt;b&gt;login&lt;/b&gt; &amp; &quot;co&quot;'));
+  assert.ok(!email.html?.includes('<b>login</b>'));
+  assert.equal(formatEmail({ kind: 'done', task: 'x' }).html, undefined);
+  assert.match(email.text, /Reason:\nNo reason was recorded\./);
+  const rich = formatEmail({
+    kind: 'failed',
+    task: 'Add login',
+    detail: { prompt: 'Add a login page', reason: 'tests failed: 3 red', step: { title: 'Tests', role: 'Tester', attempt: 2, round: 1 }, branch: 'task/login', workdir: '/w/1', priority: 2 },
+  });
+  for (const part of [rich.text, rich.html!]) {
+    for (const needle of ['Add login', 'Add a login page', 'tests failed: 3 red', 'Tests (Tester, round 1, attempt 2)', 'task/login']) assert.ok(part.includes(needle), needle);
+  }
+  assert.match(rich.text, /Suggested next steps:\n1\./);
+  assert.match(rich.text, /already failed 2 attempts/);
+  const message = buildMessage(CFG, email);
+  assert.match(message, /^Content-Type: multipart\/alternative; boundary="(.+)"$/m);
+  const types = [...message.matchAll(/^Content-Type: (text\/\w+)/gm)].map((m) => m[1]);
+  assert.deepEqual(types, ['text/plain', 'text/html']);
+});
+
 test('Gmail: a subject cannot inject headers', () => {
   const message = buildMessage(CFG, { subject: 'Hi\r\nBcc: someone@else.com', text: 'x' });
   assert.ok(!/^Bcc:/m.test(message));
@@ -225,9 +247,15 @@ test('Notifications: a failed task is sent; a cancelled one is not', () => {
   const { scheduler, emitter } = fakeScheduler();
   const seen: NotificationEvent[] = [];
   watchNotifications({ scheduler, nameOf: () => undefined, channels: [{ notify: (e) => seen.push(e) }] });
+  const failedStep = { ...step('failed'), error: 'exit 1', attempt: 2, round: 0 } as Step;
+  scheduler.steps.set('s1', failedStep);
   emitter.emit('task', task('active'));
-  emitter.emit('task', task('failed'));
+  emitter.emit('task', { ...task('failed'), prompt: 'Add a login page', error: null, branch: 'task/login', workdir: '/w/1', priority: 2 } as Task);
   emitter.emit('task', task('active'));
   emitter.emit('task', task('cancelled'));
-  assert.deepEqual(seen, [{ kind: 'failed', task: 'Add login' }]);
+  assert.deepEqual(seen, [{
+    kind: 'failed',
+    task: 'Add login',
+    detail: { prompt: 'Add a login page', reason: 'exit 1', step: { title: 'review', role: 'reviewer', attempt: 2, round: 0 }, branch: 'task/login', workdir: '/w/1', priority: 2 },
+  }]);
 });

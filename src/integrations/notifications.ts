@@ -60,6 +60,20 @@ export function watchNotifications({ scheduler, nameOf, channels }: Notification
     const before = lastTaskStatus.get(task.id);
     lastTaskStatus.set(task.id, task.status);
     if (shouldNotifyDone(before, task.status)) emit({ kind: 'done', task: task.title });
-    if (shouldNotifyFailed(before, task.status)) emit({ kind: 'failed', task: task.title });
+    if (shouldNotifyFailed(before, task.status)) {
+      const failed = [...scheduler.steps.values()].find((s) => s.taskId === task.id && s.status === 'failed');
+      emit({
+        kind: 'failed',
+        task: task.title,
+        detail: {
+          prompt: task.prompt,
+          reason: task.error ?? failed?.error ?? null,
+          step: failed ? { title: failed.title, role: nameOf(failed.role) ?? failed.role, attempt: failed.attempt, round: failed.round } : null,
+          branch: task.branch,
+          workdir: task.workdir,
+          priority: task.priority,
+        },
+      });
+    }
   });
 }
