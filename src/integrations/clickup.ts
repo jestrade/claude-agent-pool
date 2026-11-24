@@ -1,5 +1,5 @@
-import type { Pool } from './pool.ts';
-import type { Step, Task } from './types.ts';
+import type { Pool } from '../application/pool.ts';
+import type { Step, Task } from '../domain/types.ts';
 
 /**
  * ClickUp integration:

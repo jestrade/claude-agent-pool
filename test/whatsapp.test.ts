@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import {
   checkAccount, formatApproval, formatDone, formatFailed, isE164, messagePayload, normalizeNumber, resolveConfig, sendWhatsApp, SettingsError,
   shouldNotifyDone, shouldNotifyFailed, shouldNotifyStep, WhatsAppSettings, type WhatsAppConfig,
-} from '../src/whatsapp.ts';
+} from '../src/integrations/whatsapp.ts';
 
 const TOKEN = 'EAAG-sekret-token-123';
 const CFG: WhatsAppConfig = {

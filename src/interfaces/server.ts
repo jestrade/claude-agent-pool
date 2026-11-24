@@ -2,21 +2,21 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAccess, loadToken } from './access.ts';
-import { ClickUpSync, clickUpConfigFromEnv } from './clickup.ts';
-import type { ChatMessage } from './db.ts';
-import { askDirector, type DirectorAction } from './director.ts';
-import { deleteEntry, listProjects, readEntry, setArchived } from './knowledge.ts';
-import { notify } from './notify.ts';
-import { createProject, discoverRepos, projectsDirs } from './projects.ts';
-import { createPool } from './pool.ts';
-import type { Step, Task } from './types.ts';
+import { createAccess, loadToken } from '../infrastructure/access.ts';
+import { ClickUpSync, clickUpConfigFromEnv } from '../integrations/clickup.ts';
+import type { ChatMessage } from '../infrastructure/db.ts';
+import { askDirector, type DirectorAction } from '../application/director.ts';
+import { deleteEntry, listProjects, readEntry, setArchived } from '../infrastructure/knowledge.ts';
+import { notify } from '../integrations/notify.ts';
+import { createProject, discoverRepos, projectsDirs } from '../infrastructure/projects.ts';
+import { createPool } from '../application/pool.ts';
+import type { Step, Task } from '../domain/types.ts';
 import {
   checkAccount, formatApproval, formatDone, formatFailed, sendWhatsApp, SettingsError, shouldNotifyDone, shouldNotifyFailed, shouldNotifyStep, TEST_MESSAGE, WhatsAppSettings,
-} from './whatsapp.ts';
-import { assertGitRepo } from './workspace.ts';
+} from '../integrations/whatsapp.ts';
+import { assertGitRepo } from '../infrastructure/workspace.ts';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PORT = Number(process.env.PORT ?? 4317);
 const REMOTE_HOSTS = (process.env.AGENTS_POOL_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
 const TOKEN = REMOTE_HOSTS.length ? loadToken(join(ROOT, 'data', 'remote-token')) : null;

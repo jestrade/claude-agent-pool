@@ -4,12 +4,12 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { describeState, parseDirectorReply } from '../src/director.ts';
-import { buildPrompt, parseParts, stepId } from '../src/pipeline.ts';
-import { createPool } from '../src/pool.ts';
-import type { RunClaudeOptions } from '../src/runner.ts';
-import type { StepResult } from '../src/types.ts';
-import { publishBranch } from '../src/workspace.ts';
+import { describeState, parseDirectorReply } from '../src/application/director.ts';
+import { buildPrompt, parseParts, stepId } from '../src/domain/pipeline.ts';
+import { createPool } from '../src/application/pool.ts';
+import type { RunClaudeOptions } from '../src/infrastructure/runner.ts';
+import type { StepResult } from '../src/domain/types.ts';
+import { publishBranch } from '../src/infrastructure/workspace.ts';
 import { APPROVED, fail, ok, REJECTED, ROOT, sleep, tempRepo, triage } from './helpers.ts';
 
 const answer = (key: string): StepResult => {
@@ -441,7 +441,7 @@ test('Director: an advisory action is accepted with its context files', () => {
 });
 
 test('the agents shell sandbox denies credentials, limits the network and allows commits', async () => {
-  const { sandboxSettings } = await import('../src/runner.ts');
+  const { sandboxSettings } = await import('../src/infrastructure/runner.ts');
   const dir = mkdtempSync(join(tmpdir(), 'sbx-'));
   const out = JSON.parse(sandboxSettings(dir, { AGENTS_POOL_ALLOWED_DOMAINS: 'example.org, ' })).sandbox;
   assert.equal(out.enabled, true);

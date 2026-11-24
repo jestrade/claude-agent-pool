@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createProject, discoverRepos, projectsDirs } from '../src/projects.ts';
+import { createProject, discoverRepos, projectsDirs } from '../src/infrastructure/projects.ts';
 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8' }).trim();
 const tmp = () => mkdtempSync(join(tmpdir(), 'proj-'));

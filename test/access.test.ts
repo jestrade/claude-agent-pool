@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createAccess, loadToken } from '../src/access.ts';
+import { createAccess, loadToken } from '../src/infrastructure/access.ts';
 
 const HOST = 'mac.tail1234.ts.net';
 const TOKEN = 'a-long-enough-secret-token';

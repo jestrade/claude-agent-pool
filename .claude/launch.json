@@ -4,7 +4,7 @@
     {
       "name": "agent-pool",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["--disable-warning=ExperimentalWarning", "src/server.ts"],
+      "runtimeArgs": ["--disable-warning=ExperimentalWarning", "src/interfaces/server.ts"],
       "port": 4317
     }
   ]

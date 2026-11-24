@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { ClickUpSync, clickUpConfigFromEnv } from '../src/clickup.ts';
-import { stepId } from '../src/pipeline.ts';
-import { createPool } from '../src/pool.ts';
-import { parseRole } from '../src/roles.ts';
-import { buildRolePlugin, findSkill } from '../src/skills.ts';
-import { hasBlockedPathSegment } from '../src/workspace.ts';
+import { ClickUpSync, clickUpConfigFromEnv } from '../src/integrations/clickup.ts';
+import { stepId } from '../src/domain/pipeline.ts';
+import { createPool } from '../src/application/pool.ts';
+import { parseRole } from '../src/domain/roles.ts';
+import { buildRolePlugin, findSkill } from '../src/infrastructure/skills.ts';
+import { hasBlockedPathSegment } from '../src/infrastructure/workspace.ts';
 import { APPROVED, ok, ROOT, sleep } from './helpers.ts';
 
 test('ClickUp: configured only when the three required variables are set', () => {

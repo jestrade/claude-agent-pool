@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { Step, Task } from './types.ts';
+import type { Step, Task } from '../domain/types.ts';
 
 /**
  * WhatsApp messages through the Meta WhatsApp Business Cloud API, for when the

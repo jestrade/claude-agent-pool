@@ -10,10 +10,10 @@ import {
   parseTriage,
   parseVerdict,
   stepId,
-} from '../src/pipeline.ts';
-import { loadRoles } from '../src/roles.ts';
-import { Scheduler } from '../src/scheduler.ts';
-import type { Step, StepResult } from '../src/types.ts';
+} from '../src/domain/pipeline.ts';
+import { loadRoles } from '../src/domain/roles.ts';
+import { Scheduler } from '../src/domain/scheduler.ts';
+import type { Step, StepResult } from '../src/domain/types.ts';
 import { APPROVED, fail, makeTask, ok, REJECTED, ROOT, sleep, triage } from './helpers.ts';
 
 const roles = loadRoles(join(ROOT, 'roles'));

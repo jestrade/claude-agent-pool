@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { openStore, type AgentProfile, type Store } from './db.ts';
+import { openStore, type AgentProfile, type Store } from '../infrastructure/db.ts';
 import {
   annotateStep,
   buildPrompt,
@@ -9,14 +9,14 @@ import {
   makeStepHook,
   parsePullRequest,
   resumeTask,
-} from './pipeline.ts';
-import { loadRoles, withPreset, type Role } from './roles.ts';
-import { runClaude, type PlanLimits, type RunClaudeOptions } from './runner.ts';
-import { Scheduler } from './scheduler.ts';
-import { buildRolePlugin } from './skills.ts';
-import { contextFor, saveEntry } from './knowledge.ts';
-import { copySources } from './sources.ts';
-import type { RunContext, RunFn, Step, StepResult, Task, TaskKind, TaskSource } from './types.ts';
+} from '../domain/pipeline.ts';
+import { loadRoles, withPreset, type Role } from '../domain/roles.ts';
+import { runClaude, type PlanLimits, type RunClaudeOptions } from '../infrastructure/runner.ts';
+import { Scheduler } from '../domain/scheduler.ts';
+import { buildRolePlugin } from '../infrastructure/skills.ts';
+import { contextFor, saveEntry } from '../infrastructure/knowledge.ts';
+import { copySources } from '../infrastructure/sources.ts';
+import type { RunContext, RunFn, Step, StepResult, Task, TaskKind, TaskSource } from '../domain/types.ts';
 import {
   assertGitRepo,
   commitsAhead,
@@ -27,7 +27,7 @@ import {
   hasBlockedPathSegment,
   integrateParts,
   publishBranch,
-} from './workspace.ts';
+} from '../infrastructure/workspace.ts';
 
 export type AgentFn = (opts: RunClaudeOptions) => Promise<StepResult>;
 export type PublishFn = (task: Task, title: string, body: string) => string;

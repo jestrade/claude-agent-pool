@@ -3,10 +3,10 @@ import { dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { createPool } from './pool.ts';
-import type { Step } from './types.ts';
+import { createPool } from '../application/pool.ts';
+import type { Step } from '../domain/types.ts';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const USAGE = `Usage: npm run task -- --repo <folder> [options] "task description"
 

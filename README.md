@@ -188,23 +188,19 @@ When a variable is set it wins over the value saved in the board, and that field
 
 ## Structure
 
+Dependencies point inwards: `interfaces` → `application` → `domain`; `infrastructure` and `integrations` depend on `domain` (and `integrations` on `application` types), never the other way round.
+
 | Path                                                 | Contents                                                                                      |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `roles/`                                             | Instructions, permissions, model and skills of each role                                      |
-| `src/scheduler.ts`                                   | Scheduler: dependencies, queue, concurrency, escalation, cancel and resume                    |
-| `src/deliverables.ts`                                | What each kind of task delivers (code, dashboard, advisory): its steps and what they are told |
-| `src/pipeline.ts`                                    | The Prioritizer's decision, the split into parts, rework                                      |
-| `src/pool.ts`                                        | Ties everything together; publishes the pull request on approval                              |
-| `src/runner.ts`                                      | Starts Claude Code and reads its events                                                       |
-| `src/skills.ts`                                      | Builds each role's skills                                                                     |
-| `src/workspace.ts`                                   | Isolated git copies, part integration, push and pull request                                  |
-| `src/director.ts`                                    | The conversational Director                                                                   |
-| `src/clickup.ts`, `src/notify.ts`, `src/whatsapp.ts` | ClickUp integration, system notifications and WhatsApp messages (Meta Cloud API)              |
-| `src/server.ts`                                      | Local server and live events                                                                  |
+| `src/domain/`                                        | Pure task logic: types, models, roles, deliverables (steps per task kind), pipeline (Prioritizer decision, parts, rework) and the scheduler (dependencies, queue, concurrency, escalation, cancel, resume) |
+| `src/application/`                                   | `pool.ts` ties everything together and publishes the pull request on approval; `director.ts` is the conversational Director |
+| `src/infrastructure/`                                | Outside world: `db`, `runner` (starts Claude Code), `workspace` (isolated git copies, push, PR), `skills`, `sources`, `knowledge`, `projects` (finds repositories, creates projects), `access` (token) |
+| `src/integrations/`                                  | ClickUp, macOS notifications and WhatsApp messages (Meta Cloud API)                           |
+| `src/interfaces/`                                    | Entry points: `server.ts` (local server and live events) and `cli.ts`                         |
 | `public/office-rooms.js`                             | The office rooms: maps, desks, furniture, places for free time                                |
 | `public/office-dog.js`                               | Leia, the Projects office's dog: its pixel art and how it moves                               |
-| `src/projects.ts`                                    | Finds your repositories and creates new local projects                                        |
-| `src/access.ts`, `scripts/remote.mjs`                | Remote access control (token) and the Tailscale launcher                                      |
+| `scripts/remote.mjs`                                 | The Tailscale launcher for remote access                                                      |
 | `public/`                                            | Web board; `public/office.js` is the office engine and `public/office/` its art               |
 | `data/`                                              | Local database and built skills (not versioned)                                               |
 

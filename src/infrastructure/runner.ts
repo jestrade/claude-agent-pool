@@ -3,8 +3,8 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
-import type { Role } from './roles.ts';
-import type { Effort, ModelTier, StepResult } from './types.ts';
+import type { Role } from '../domain/roles.ts';
+import type { Effort, ModelTier, StepResult } from '../domain/types.ts';
 
 export interface RunClaudeOptions {
   cwd: string;
@@ -30,7 +30,7 @@ export interface PlanLimits {
 }
 
 
-const POOL_DATA = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
+const POOL_DATA = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'data');
 /** Folders an agent's shell must never read: credentials and the pool's own database and access token. */
 const SECRET_PATHS = ['~/.ssh', '~/.aws', '~/.gnupg', '~/.config/gh', '~/.netrc', '~/.docker', '~/Library/Keychains', POOL_DATA];
 /** Hosts a shell may reach: package registries, so tests and installs work. Extend with AGENTS_POOL_ALLOWED_DOMAINS. */
