@@ -76,25 +76,25 @@ triage → spec → research → Process Designer ∥ Portfolio Analyst → PMO 
 
 Each role is a file in [`roles/`](roles/): the header sets name, permissions (`tools`), default model and effort, and `skills`; the body is its instructions.
 
-| Role | Permissions | Skills |
-|---|---|---|
-| Director | none (conversation only) | — |
-| Prioritizer | read-only | — |
-| Product Analyst | read-only | `brainstorming` |
-| Researcher | read-only + web | — |
-| Architect | read-only | `brainstorming`, `writing-plans` |
-| Visual Designer | read-only | `brainstorming` |
-| Developer | read, edit, terminal | `executing-plans`, `test-driven-development`, `systematic-debugging`, `receiving-code-review`, `verification-before-completion` |
-| Tester | read, edit, terminal | `test-driven-development`, `systematic-debugging`, `verification-before-completion` |
-| Code Reviewer | read-only | `requesting-code-review`, `verification-before-completion` |
-| Security Reviewer | read-only | `verification-before-completion` |
-| Documenter | read, edit, terminal | — |
-| Integrator | read, edit, terminal | — |
-| Dashboard Builder | read, edit, terminal | `verification-before-completion` |
-| Publisher | read-only (publishes only after your approval) | — |
-| PMO Strategist | read-only | `brainstorming` |
-| Process Designer | read-only | — |
-| Portfolio Analyst | read-only | — |
+| Role              | Permissions                                    | Skills                                                                                                                          |
+| ----------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Director          | none (conversation only)                       | —                                                                                                                               |
+| Prioritizer       | read-only                                      | —                                                                                                                               |
+| Product Analyst   | read-only                                      | `brainstorming`                                                                                                                 |
+| Researcher        | read-only + web                                | —                                                                                                                               |
+| Architect         | read-only                                      | `brainstorming`, `writing-plans`                                                                                                |
+| Visual Designer   | read-only                                      | `brainstorming`                                                                                                                 |
+| Developer         | read, edit, terminal                           | `executing-plans`, `test-driven-development`, `systematic-debugging`, `receiving-code-review`, `verification-before-completion` |
+| Tester            | read, edit, terminal                           | `test-driven-development`, `systematic-debugging`, `verification-before-completion`                                             |
+| Code Reviewer     | read-only                                      | `requesting-code-review`, `verification-before-completion`                                                                      |
+| Security Reviewer | read-only                                      | `verification-before-completion`                                                                                                |
+| Documenter        | read, edit, terminal                           | —                                                                                                                               |
+| Integrator        | read, edit, terminal                           | —                                                                                                                               |
+| Dashboard Builder | read, edit, terminal                           | `verification-before-completion`                                                                                                |
+| Publisher         | read-only (publishes only after your approval) | —                                                                                                                               |
+| PMO Strategist    | read-only                                      | `brainstorming`                                                                                                                 |
+| Process Designer  | read-only                                      | —                                                                                                                               |
+| Portfolio Analyst | read-only                                      | —                                                                                                                               |
 
 Skills come from the [superpowers](https://github.com/obra/superpowers) plugin (`claude plugin install superpowers@claude-plugins-official`). Agents start **without your global plugins and settings** (`--setting-sources project,local`): each one gets only its role's skills, in a plugin the pool builds at startup under `data/agent-plugins/`. A declared skill that is not installed is shown struck through on the board.
 
@@ -102,16 +102,16 @@ Skills come from the [superpowers](https://github.com/obra/superpowers) plugin (
 
 The board shows a pixel-art office where every agent has a desk. It has two rooms, in tabs: **Engineering** (the software team) and **Projects** (the project office). Each tab shows how many of its agents are busy, so you do not miss activity in the room you are not looking at. Both rooms belong to the same pool and the same Director.
 
-| What you see | What it means |
-|---|---|
-| Seated with the monitor on | Working on a step |
-| **!** bubble | Needs your approval |
-| **…** bubble | Waiting for another agent |
-| **✓** or **✗** bubble | Just finished or failed |
-| Free time | Free: makes coffee, waters the plants, watches TV or reads on the sofa, reads at the bookshelf, chats with a colleague, or rests at the desk; it walks only between activities |
-| Director with **♪** or **?** | Speaking or listening to you |
+| What you see                 | What it means                                                                                                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Seated with the monitor on   | Working on a step                                                                                                                                                              |
+| **!** bubble                 | Needs your approval                                                                                                                                                            |
+| **…** bubble                 | Waiting for another agent                                                                                                                                                      |
+| **✓** or **✗** bubble        | Just finished or failed                                                                                                                                                        |
+| Free time                    | Free: makes coffee, waters the plants, watches TV or reads on the sofa, reads at the bookshelf, chats with a colleague, or rests at the desk; it walks only between activities |
+| Director with **♪** or **?** | Speaking or listening to you                                                                                                                                                   |
 
-**Biscuit**, the Projects office's dog, walks around on its own, sits and naps (a "z" appears while it sleeps). Free people sometimes walk over to pet it: it stays still, and a heart shows while they do. Its art is original, drawn from the text grids in `public/office-dog.js`.
+**Leia**, the Projects office's dog, walks around on its own, sits and naps (a "z" appears while it sleeps). Free people sometimes walk over to pet it: it stays still, and a heart shows while they do. Its art is original, drawn from the text grids in `public/office-dog.js`.
 
 Hover a character to see what it is doing; click it to change its name, description and character. The art comes from [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents) (MIT), based on Metro City by JIK-A-4; characters are generated with `scripts/build-pixel-assets.mjs` (see `public/office/NOTICE.md`).
 
@@ -139,14 +139,14 @@ It starts the pool, publishes it with `tailscale serve`, and prints a link like 
 
 With these variables, the server watches a ClickUp list and creates in the pool the tasks that carry the tag. It comments in ClickUp when it picks a task up, when a step needs approval and when the task finishes or fails.
 
-| Variable | |
-|---|---|
-| `CLICKUP_TOKEN` | Personal token (ClickUp → Settings → Apps → API Token) |
-| `CLICKUP_LIST_ID` | List to watch |
-| `CLICKUP_REPO` | Local repository the agents work on |
-| `CLICKUP_TAG` | Tag that marks tasks for the pool (default `agents`) |
+| Variable              |                                                                       |
+| --------------------- | --------------------------------------------------------------------- |
+| `CLICKUP_TOKEN`       | Personal token (ClickUp → Settings → Apps → API Token)                |
+| `CLICKUP_LIST_ID`     | List to watch                                                         |
+| `CLICKUP_REPO`        | Local repository the agents work on                                   |
+| `CLICKUP_TAG`         | Tag that marks tasks for the pool (default `agents`)                  |
 | `CLICKUP_DONE_STATUS` | Status to move the task to when it finishes (optional, e.g. `review`) |
-| `CLICKUP_INTERVAL` | Seconds between checks (default 60, minimum 15) |
+| `CLICKUP_INTERVAL`    | Seconds between checks (default 60, minimum 15)                       |
 
 ## WhatsApp notifications
 
@@ -175,38 +175,38 @@ npm start
 
 Then click **WhatsApp** in the board's header, fill in the phone number ID, your number and the template, press **Save** and then **Send test message**. The test first reads the sending number with the [WhatsApp Account Number API](https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/whatsapp-account-number/whatsapp-account-number-api) (so a wrong ID or an expired token is reported as that), then sends. The settings are saved in `data/whatsapp.json` (not versioned, readable only by you); the header shows `WhatsApp on` when the ID, the number and the token are set.
 
-| Variable | |
-|---|---|
-| `WHATSAPP_ACCESS_TOKEN` | Access token (required; environment only) |
-| `WHATSAPP_PHONE_NUMBER_ID` | Phone number ID (optional; overrides the saved value) |
-| `AGENTS_POOL_WHATSAPP_TO` | Your number, e.g. `+34600111222` (optional; overrides the saved value) |
-| `WHATSAPP_TEMPLATE` | Template name (optional; overrides the saved value) |
+| Variable                     |                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------ |
+| `WHATSAPP_ACCESS_TOKEN`      | Access token (required; environment only)                                |
+| `WHATSAPP_PHONE_NUMBER_ID`   | Phone number ID (optional; overrides the saved value)                    |
+| `AGENTS_POOL_WHATSAPP_TO`    | Your number, e.g. `+34600111222` (optional; overrides the saved value)   |
+| `WHATSAPP_TEMPLATE`          | Template name (optional; overrides the saved value)                      |
 | `WHATSAPP_TEMPLATE_LANGUAGE` | Template language, default `en_US` (optional; overrides the saved value) |
-| `WHATSAPP_API_VERSION` | Graph API version, default `v25.0` (optional) |
+| `WHATSAPP_API_VERSION`       | Graph API version, default `v25.0` (optional)                            |
 
 When a variable is set it wins over the value saved in the board, and that field is shown as "From env" and cannot be edited there. A message that cannot be sent is logged (`[whatsapp] …`) with Meta's error code and a hint for the common ones, and never affects the pool or the macOS notification. A task that fails sends a message too; cancelled and interrupted tasks do not.
 
 ## Structure
 
-| Path | Contents |
-|---|---|
-| `roles/` | Instructions, permissions, model and skills of each role |
-| `src/scheduler.ts` | Scheduler: dependencies, queue, concurrency, escalation, cancel and resume |
-| `src/deliverables.ts` | What each kind of task delivers (code, dashboard, advisory): its steps and what they are told |
-| `src/pipeline.ts` | The Prioritizer's decision, the split into parts, rework |
-| `src/pool.ts` | Ties everything together; publishes the pull request on approval |
-| `src/runner.ts` | Starts Claude Code and reads its events |
-| `src/skills.ts` | Builds each role's skills |
-| `src/workspace.ts` | Isolated git copies, part integration, push and pull request |
-| `src/director.ts` | The conversational Director |
-| `src/clickup.ts`, `src/notify.ts`, `src/whatsapp.ts` | ClickUp integration, system notifications and WhatsApp messages (Meta Cloud API) |
-| `src/server.ts` | Local server and live events |
-| `public/office-rooms.js` | The office rooms: maps, desks, furniture, places for free time |
-| `public/office-dog.js` | Biscuit, the Projects office's dog: its pixel art and how it moves |
-| `src/projects.ts` | Finds your repositories and creates new local projects |
-| `src/access.ts`, `scripts/remote.mjs` | Remote access control (token) and the Tailscale launcher |
-| `public/` | Web board; `public/office.js` is the office engine and `public/office/` its art |
-| `data/` | Local database and built skills (not versioned) |
+| Path                                                 | Contents                                                                                      |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `roles/`                                             | Instructions, permissions, model and skills of each role                                      |
+| `src/scheduler.ts`                                   | Scheduler: dependencies, queue, concurrency, escalation, cancel and resume                    |
+| `src/deliverables.ts`                                | What each kind of task delivers (code, dashboard, advisory): its steps and what they are told |
+| `src/pipeline.ts`                                    | The Prioritizer's decision, the split into parts, rework                                      |
+| `src/pool.ts`                                        | Ties everything together; publishes the pull request on approval                              |
+| `src/runner.ts`                                      | Starts Claude Code and reads its events                                                       |
+| `src/skills.ts`                                      | Builds each role's skills                                                                     |
+| `src/workspace.ts`                                   | Isolated git copies, part integration, push and pull request                                  |
+| `src/director.ts`                                    | The conversational Director                                                                   |
+| `src/clickup.ts`, `src/notify.ts`, `src/whatsapp.ts` | ClickUp integration, system notifications and WhatsApp messages (Meta Cloud API)              |
+| `src/server.ts`                                      | Local server and live events                                                                  |
+| `public/office-rooms.js`                             | The office rooms: maps, desks, furniture, places for free time                                |
+| `public/office-dog.js`                               | Leia, the Projects office's dog: its pixel art and how it moves                               |
+| `src/projects.ts`                                    | Finds your repositories and creates new local projects                                        |
+| `src/access.ts`, `scripts/remote.mjs`                | Remote access control (token) and the Tailscale launcher                                      |
+| `public/`                                            | Web board; `public/office.js` is the office engine and `public/office/` its art               |
+| `data/`                                              | Local database and built skills (not versioned)                                               |
 
 ## Notes
 
