@@ -12,7 +12,7 @@ import { createProject, discoverRepos, projectsDirs } from './projects.ts';
 import { createPool } from './pool.ts';
 import type { Step, Task } from './types.ts';
 import {
-  formatApproval, formatDone, formatFailed, sendWhatsApp, SettingsError, shouldNotifyDone, shouldNotifyFailed, shouldNotifyStep, TEST_MESSAGE, WhatsAppSettings,
+  checkAccount, formatApproval, formatDone, formatFailed, sendWhatsApp, SettingsError, shouldNotifyDone, shouldNotifyFailed, shouldNotifyStep, TEST_MESSAGE, WhatsAppSettings,
 } from './whatsapp.ts';
 import { assertGitRepo } from './workspace.ts';
 
@@ -264,7 +264,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (pathname === '/api/whatsapp') {
     try {
       const field = (k: string) => (typeof body[k] === 'string' ? body[k] : undefined);
-      return json(res, 200, whatsapp.save({ accountSid: field('accountSid'), from: field('from'), to: field('to') }));
+      return json(res, 200, whatsapp.save({ phoneNumberId: field('phoneNumberId'), to: field('to'), template: field('template'), language: field('language') }));
     } catch (err) {
       if (err instanceof SettingsError) return json(res, 400, { error: err.message, field: err.field });
       throw err;
@@ -274,7 +274,10 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (pathname === '/api/whatsapp/test') {
     const cfg = whatsapp.config();
     if (!cfg) return json(res, 200, { ok: false, error: `Not configured. Missing: ${whatsapp.publicStatus().missing.join(', ')}` });
-    return json(res, 200, await sendWhatsApp(cfg, TEST_MESSAGE));
+    // Read the number first: a wrong ID or token is then reported as such, not as a failed message.
+    const account = await checkAccount(cfg);
+    if (!account.ok) return json(res, 200, account);
+    return json(res, 200, { ...(await sendWhatsApp(cfg, TEST_MESSAGE)), account: account.summary });
   }
 
   if (pathname === '/api/chat/clear') {

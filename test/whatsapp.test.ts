@@ -4,12 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  formatApproval, formatDone, formatFailed, isE164, normalizeNumber, resolveConfig, sendWhatsApp, SettingsError,
+  checkAccount, formatApproval, formatDone, formatFailed, isE164, messagePayload, normalizeNumber, resolveConfig, sendWhatsApp, SettingsError,
   shouldNotifyDone, shouldNotifyFailed, shouldNotifyStep, WhatsAppSettings, type WhatsAppConfig,
 } from '../src/whatsapp.ts';
 
-const TOKEN = 'sekret-token-123';
-const CFG: WhatsAppConfig = { accountSid: 'AC123', authToken: TOKEN, from: '+14155238886', to: '+34600111222' };
+const TOKEN = 'EAAG-sekret-token-123';
+const CFG: WhatsAppConfig = {
+  phoneNumberId: '123456789012345', accessToken: TOKEN, to: '+34600111222', template: '', language: 'en_US', apiVersion: 'v25.0',
+};
+const TEMPLATE_CFG: WhatsAppConfig = { ...CFG, template: 'agent_pool_update' };
 
 function recorder(response: () => Response | Promise<Response>) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -34,29 +37,54 @@ async function captureErrors<T>(fn: () => Promise<T>): Promise<{ result: T; logs
 
 const tempFile = () => join(mkdtempSync(join(tmpdir(), 'wa-')), 'data', 'whatsapp.json');
 
-test('WhatsApp: the request to Twilio has the documented shape', async () => {
-  const { calls, fn } = recorder(() => new Response('{"sid":"SM1"}', { status: 201 }));
+test('WhatsApp: free text goes to the Graph API messages endpoint with a bearer token', async () => {
+  const { calls, fn } = recorder(() => new Response('{"messages":[{"id":"wamid.1"}]}', { status: 200 }));
   assert.deepEqual(await sendWhatsApp(CFG, 'Hello', fn), { ok: true });
   assert.equal(calls.length, 1);
   const { url, init } = calls[0]!;
-  assert.equal(url, 'https://api.twilio.com/2010-04-01/Accounts/AC123/Messages.json');
+  assert.equal(url, 'https://graph.facebook.com/v25.0/123456789012345/messages');
   assert.equal(init.method, 'POST');
   const headers = init.headers as Record<string, string>;
-  assert.equal(headers.Authorization, `Basic ${Buffer.from(`AC123:${TOKEN}`).toString('base64')}`);
-  assert.equal(headers['Content-Type'], 'application/x-www-form-urlencoded');
-  const form = new URLSearchParams(String(init.body));
-  assert.equal(form.get('From'), 'whatsapp:+14155238886');
-  assert.equal(form.get('To'), 'whatsapp:+34600111222');
-  assert.equal(form.get('Body'), 'Hello');
-  assert.match(String(init.body), /To=whatsapp%3A%2B34600111222/, 'the + is URL-encoded');
+  assert.equal(headers.Authorization, `Bearer ${TOKEN}`);
+  assert.equal(headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(String(init.body)), {
+    messaging_product: 'whatsapp', recipient_type: 'individual', to: '+34600111222',
+    type: 'text', text: { preview_url: false, body: 'Hello' },
+  });
+  assert.ok(!url.includes(TOKEN), 'the token is never in the URL');
 });
 
-test('WhatsApp: the whatsapp: prefix is not duplicated', async () => {
-  const { calls, fn } = recorder(() => new Response('{}', { status: 201 }));
-  await sendWhatsApp({ ...CFG, from: 'whatsapp:+14155238886', to: 'whatsapp:+34600111222' }, 'x', fn);
-  const form = new URLSearchParams(String(calls[0]!.init.body));
-  assert.equal(form.get('From'), 'whatsapp:+14155238886');
-  assert.equal(form.get('To'), 'whatsapp:+34600111222');
+test('WhatsApp: with a template the text is its one body variable, on one line', async () => {
+  const { calls, fn } = recorder(() => new Response('{}', { status: 200 }));
+  await sendWhatsApp(TEMPLATE_CFG, 'Line one\n\n   line   two', fn);
+  assert.deepEqual(JSON.parse(String(calls[0]!.init.body)), {
+    messaging_product: 'whatsapp', recipient_type: 'individual', to: '+34600111222', type: 'template',
+    template: {
+      name: 'agent_pool_update',
+      language: { code: 'en_US' },
+      components: [{ type: 'body', parameters: [{ type: 'text', text: 'Line one line two' }] }],
+    },
+  });
+  assert.equal((messagePayload({ ...TEMPLATE_CFG, language: 'es' }, 'x') as { template: { language: { code: string } } }).template.language.code, 'es');
+});
+
+test('WhatsApp: the API version can be set by environment, and a bad value is ignored', () => {
+  assert.equal(resolveConfig({}, { WHATSAPP_API_VERSION: 'v24.0' }).apiVersion, 'v24.0');
+  assert.equal(resolveConfig({}, { WHATSAPP_API_VERSION: '../evil' }).apiVersion, 'v25.0');
+});
+
+test('WhatsApp: the sending number is read with the Account Number API before a test', async () => {
+  const ok = recorder(() => new Response(JSON.stringify({ id: '1', display_phone_number: '+1 555-0100', verified_name: "Jasper's", status: 'CONNECTED', quality_rating: 'GREEN' }), { status: 200 }));
+  const result = await checkAccount(CFG, ok.fn);
+  assert.deepEqual(result, { ok: true, summary: "Jasper's +1 555-0100 (CONNECTED, quality GREEN)" });
+  assert.match(ok.calls[0]!.url, /^https:\/\/graph\.facebook\.com\/v25\.0\/123456789012345\?fields=display_phone_number,verified_name,status,quality_rating$/);
+  assert.equal((ok.calls[0]!.init.headers as Record<string, string>).Authorization, `Bearer ${TOKEN}`);
+
+  const bad = recorder(() => new Response(JSON.stringify({ error: { message: 'Invalid OAuth access token', code: 190 } }), { status: 401 }));
+  const failed = await captureErrors(() => checkAccount(CFG, bad.fn));
+  assert.equal(failed.result.ok, false);
+  assert.match((failed.result as { error: string }).error, /Meta 401: Invalid OAuth access token \(code 190\).*expired/);
+  assert.equal((await checkAccount(null, ok.fn)).ok, false);
 });
 
 test('WhatsApp: message formatting names the agent, step and task, collapsed and capped', () => {
@@ -82,7 +110,7 @@ test('WhatsApp: only a new approval and a finished running task trigger a messag
 
 test('WhatsApp: an incomplete config makes no request and does not throw', async () => {
   const { calls, fn } = recorder(() => new Response('{}', { status: 201 }));
-  for (const key of ['accountSid', 'authToken', 'from', 'to'] as const) {
+  for (const key of ['phoneNumberId', 'accessToken', 'to'] as const) {
     const result = await sendWhatsApp({ ...CFG, [key]: '' }, 'x', fn);
     assert.equal(result.ok, false, key);
   }
@@ -91,23 +119,26 @@ test('WhatsApp: an incomplete config makes no request and does not throw', async
   assert.equal(new WhatsAppSettings(tempFile(), {}).config(), null);
 });
 
-test('WhatsApp: Twilio errors and network failures are returned, logged and never carry the token', async () => {
-  const unauthorized = recorder(() => new Response(JSON.stringify({ code: 20003, message: 'Authenticate' }), { status: 401 }));
-  const a = await captureErrors(() => sendWhatsApp(CFG, 'x', unauthorized.fn));
+test('WhatsApp: Meta errors and network failures are returned, logged, explained and never carry the token', async () => {
+  const outside = recorder(() => new Response(JSON.stringify({ error: { message: 'Re-engagement message', code: 131047, error_data: { details: 'Message failed to send because more than 24 hours have passed.' } } }), { status: 400 }));
+  const a = await captureErrors(() => sendWhatsApp(CFG, 'x', outside.fn));
   assert.equal(a.result.ok, false);
-  assert.match((a.result as { error: string }).error, /Twilio 401: Authenticate \(code 20003\)/);
-  assert.match(a.logs, /\[whatsapp\] Twilio 401/);
+  assert.match((a.result as { error: string }).error, /Meta 400: Re-engagement message .*24 hours.*\(code 131047\).*template/);
+  assert.match(a.logs, /\[whatsapp\] Meta 400/);
 
   const notJson = recorder(() => new Response('<html>oops</html>', { status: 503, statusText: 'Service Unavailable' }));
   const b = await captureErrors(() => sendWhatsApp(CFG, 'x', notJson.fn));
-  assert.match((b.result as { error: string }).error, /Twilio 503/);
+  assert.match((b.result as { error: string }).error, /Meta 503/);
+
+  const echoing = recorder(() => new Response(JSON.stringify({ error: { message: `bad token ${TOKEN}`, code: 190 } }), { status: 401 }));
+  const d = await captureErrors(() => sendWhatsApp(CFG, 'x', echoing.fn));
 
   const throwing = recorder(() => { throw new Error(`socket hang up with ${TOKEN}`); });
   const c = await captureErrors(() => sendWhatsApp(CFG, 'x', throwing.fn));
   assert.equal(c.result.ok, false);
-  assert.match((c.result as { error: string }).error, /Could not reach Twilio/);
+  assert.match((c.result as { error: string }).error, /Could not reach Meta/);
 
-  for (const r of [a, b, c]) {
+  for (const r of [a, b, c, d]) {
     assert.ok(!JSON.stringify(r.result).includes(TOKEN));
     assert.ok(!r.logs.includes(TOKEN));
   }
@@ -122,34 +153,49 @@ test('WhatsApp: numbers are validated as E.164 after normalization', () => {
 
   const settings = new WhatsAppSettings(tempFile(), {});
   assert.throws(() => settings.save({ to: '600111222' }), (err: unknown) => err instanceof SettingsError && err.field === 'to');
-  assert.throws(() => settings.save({ from: 'nope' }), SettingsError);
-  assert.throws(() => settings.save({ accountSid: 'AC/../x' }), SettingsError);
+  assert.throws(() => settings.save({ phoneNumberId: '+34600111222' }), (err: unknown) => err instanceof SettingsError && err.field === 'phoneNumberId');
+  assert.throws(() => settings.save({ phoneNumberId: '../x' }), SettingsError);
+  assert.throws(() => settings.save({ template: 'Has Spaces' }), (err: unknown) => err instanceof SettingsError && err.field === 'template');
+  assert.throws(() => settings.save({ language: 'english' }), SettingsError);
 });
 
 test('WhatsApp: settings persist, and empty clears a field', () => {
   const file = tempFile();
-  const first = new WhatsAppSettings(file, { TWILIO_AUTH_TOKEN: TOKEN });
-  const status = first.save({ accountSid: ' AC123 ', from: 'whatsapp:+14155238886', to: '+34 600 111 222' });
+  const first = new WhatsAppSettings(file, { WHATSAPP_ACCESS_TOKEN: TOKEN });
+  const status = first.save({ phoneNumberId: ' 123456789012345 ', to: '+34 600 111 222' });
   assert.equal(status.configured, true);
   assert.equal(status.to, '+34600111222');
-  assert.equal(status.from, 'whatsapp:+14155238886');
+  assert.equal(status.language, 'en_US', 'the default language is shown');
   assert.equal(statSync(file).mode & 0o777, 0o600);
 
-  const again = new WhatsAppSettings(file, { TWILIO_AUTH_TOKEN: TOKEN });
+  const again = new WhatsAppSettings(file, { WHATSAPP_ACCESS_TOKEN: TOKEN });
   assert.deepEqual(again.config(), CFG, 'saved values survive a restart');
+  again.save({ template: 'agent_pool_update', language: 'es' });
+  assert.deepEqual({ ...again.config()! }, { ...TEMPLATE_CFG, language: 'es' });
   again.save({ to: '' });
   assert.equal(again.config(), null);
-  assert.equal(again.publicStatus().accountSid, 'AC123', 'absent fields are kept');
+  assert.equal(again.publicStatus().phoneNumberId, '123456789012345', 'absent fields are kept');
   assert.deepEqual(again.publicStatus().missing, ['Your WhatsApp number']);
 
   writeFileSync(file, '{not json');
-  assert.equal(new WhatsAppSettings(file, {}).publicStatus().accountSid, '', 'a corrupt file is tolerated');
+  assert.equal(new WhatsAppSettings(file, {}).publicStatus().phoneNumberId, '', 'a corrupt file is tolerated');
 });
 
-test('WhatsApp: the Auth Token is never saved or exposed', () => {
+test('WhatsApp: a file saved for the old provider is read without its fields, and rewritten without them', () => {
   const file = tempFile();
-  const settings = new WhatsAppSettings(file, { TWILIO_AUTH_TOKEN: TOKEN });
-  const status = settings.save({ accountSid: 'AC123', from: '+14155238886', to: '+34600111222', authToken: 'typed' } as never);
+  new WhatsAppSettings(file, {}).save({ to: '+34600111222' });
+  writeFileSync(file, JSON.stringify({ accountSid: 'ACold', from: 'whatsapp:+14155238886', to: '+34600111222' }));
+  const settings = new WhatsAppSettings(file, { WHATSAPP_ACCESS_TOKEN: TOKEN });
+  assert.equal(settings.publicStatus().to, '+34600111222');
+  assert.deepEqual(settings.publicStatus().missing, ['Phone number ID']);
+  settings.save({ phoneNumberId: '123456789012345' });
+  assert.ok(!/ACold|accountSid|from/.test(readFileSync(file, 'utf8')));
+});
+
+test('WhatsApp: the access token is never saved or exposed', () => {
+  const file = tempFile();
+  const settings = new WhatsAppSettings(file, { WHATSAPP_ACCESS_TOKEN: TOKEN });
+  const status = settings.save({ phoneNumberId: '123456789012345', to: '+34600111222', accessToken: 'typed' } as never);
   assert.equal(status.tokenConfigured, true);
   assert.ok(!JSON.stringify(status).includes(TOKEN));
   assert.ok(!Object.keys(status).some((k) => /token/i.test(k) && k !== 'tokenConfigured'));
@@ -162,14 +208,17 @@ test('WhatsApp: the Auth Token is never saved or exposed', () => {
 
 test('WhatsApp: environment variables win over saved values', () => {
   const file = tempFile();
-  new WhatsAppSettings(file, {}).save({ accountSid: 'ACsaved', from: '+10000000000', to: '+34600111222' });
-  const env = { TWILIO_ACCOUNT_SID: 'ACenv', TWILIO_WHATSAPP_FROM: 'whatsapp:+14155238886', AGENTS_POOL_WHATSAPP_TO: '+447700900123', TWILIO_AUTH_TOKEN: TOKEN };
+  new WhatsAppSettings(file, {}).save({ phoneNumberId: '111111', to: '+34600111222', template: 'saved_template' });
+  const env = {
+    WHATSAPP_PHONE_NUMBER_ID: '123456789012345', AGENTS_POOL_WHATSAPP_TO: '+447700900123',
+    WHATSAPP_TEMPLATE: 'agent_pool_update', WHATSAPP_TEMPLATE_LANGUAGE: 'es', WHATSAPP_ACCESS_TOKEN: TOKEN,
+  };
   const settings = new WhatsAppSettings(file, env);
-  assert.deepEqual(settings.config(), { accountSid: 'ACenv', authToken: TOKEN, from: '+14155238886', to: '+447700900123' });
-  assert.deepEqual(settings.publicStatus().fromEnv, { accountSid: true, from: true, to: true });
-  const partial = resolveConfig({ accountSid: 'ACsaved', to: '+34600111222' }, { AGENTS_POOL_WHATSAPP_TO: '+447700900123' });
-  assert.deepEqual(partial.fromEnv, { accountSid: false, from: false, to: true });
-  assert.equal(partial.accountSid, 'ACsaved');
+  assert.deepEqual(settings.config(), { phoneNumberId: '123456789012345', accessToken: TOKEN, to: '+447700900123', template: 'agent_pool_update', language: 'es', apiVersion: 'v25.0' });
+  assert.deepEqual(settings.publicStatus().fromEnv, { phoneNumberId: true, to: true, template: true, language: true });
+  const partial = resolveConfig({ phoneNumberId: '111111', to: '+34600111222' }, { AGENTS_POOL_WHATSAPP_TO: '+447700900123' });
+  assert.deepEqual(partial.fromEnv, { phoneNumberId: false, to: true, template: false, language: false });
+  assert.equal(partial.phoneNumberId, '111111');
   assert.equal(partial.to, '+447700900123');
 });
 

@@ -734,9 +734,10 @@ async function loadWhatsApp() {
 }
 
 const WA_FIELDS = [
-  { key: 'accountSid', label: 'Account SID', type: 'text', env: 'TWILIO_ACCOUNT_SID', placeholder: 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' },
-  { key: 'from', label: 'Sender (Twilio WhatsApp number)', type: 'text', env: 'TWILIO_WHATSAPP_FROM', placeholder: 'whatsapp:+14155238886', hint: 'Sandbox number or your approved sender.' },
+  { key: 'phoneNumberId', label: 'Phone number ID', type: 'text', env: 'WHATSAPP_PHONE_NUMBER_ID', placeholder: '123456789012345', hint: 'The ID of the sending number (WhatsApp → API Setup), not the phone number itself.' },
   { key: 'to', label: 'Your WhatsApp number', type: 'tel', env: 'AGENTS_POOL_WHATSAPP_TO', placeholder: '+34600111222', hint: 'International format, starting with +.' },
+  { key: 'template', label: 'Message template (optional)', type: 'text', env: 'WHATSAPP_TEMPLATE', placeholder: 'agent_pool_update', hint: 'An approved template with one variable, {{1}}. Without it, messages are free text and arrive only within 24 hours of your last message to the number.' },
+  { key: 'language', label: 'Template language', type: 'text', env: 'WHATSAPP_TEMPLATE_LANGUAGE', placeholder: 'en_US', hint: 'The language the template was approved in.' },
 ];
 const E164 = /^\+\d{8,15}$/;
 const normalizeNumber = (v) => v.trim().replace(/^whatsapp:/i, '').replace(/[\s().-]/g, '');
@@ -786,7 +787,7 @@ function renderWhatsApp(status) {
     const s = state.whatsapp;
     if (dirty()) return setStatus('hint', 'Save before testing. The test uses saved settings.');
     if (s.configured) return setStatus('hint', '');
-    if (!s.accountSid && !s.from && !s.to) return setStatus('hint', 'Not configured yet. Fill in the fields and save.');
+    if (!s.phoneNumberId && !s.to) return setStatus('hint', 'Not configured yet. Fill in the fields and save.');
     setStatus('hint', `Missing: ${s.missing.join(', ')}`);
   };
 
@@ -819,7 +820,7 @@ function renderWhatsApp(status) {
     setStatus('hint', 'Sending…');
     try {
       const result = await post('/api/whatsapp/test', {});
-      if (result.ok) setStatus('ok', 'Test message sent. Check WhatsApp on your phone.');
+      if (result.ok) setStatus('ok', `Test message sent${result.account ? ` from ${result.account}` : ''}. Check WhatsApp on your phone.`);
       else setStatus('error', result.error || 'The test message could not be sent.');
     } catch (err) {
       setStatus('error', `Could not send the test message: ${err.message}`);
@@ -840,7 +841,7 @@ function renderWhatsApp(status) {
         clearFieldError(f.key);
         body[f.key] = inputs[f.key].value.trim();
       }
-      for (const key of ['from', 'to']) {
+      for (const key of ['to']) {
         if (body[key] && !E164.test(normalizeNumber(body[key]))) {
           return showFieldError(key, 'Use international format: + then 8 to 15 digits, e.g. +34600111222');
         }
@@ -868,21 +869,22 @@ function renderWhatsApp(status) {
     h('div', { class: 'detail-head' },
       h('h3', {}, 'WhatsApp notifications'),
       h('button', { class: 'ghost', type: 'button', onclick: () => $('whatsapp-dialog').close() }, 'Close')),
-    h('div', { class: 'detail-meta' }, 'Get a WhatsApp message when a step needs your approval or a task is done.'),
+    h('div', { class: 'detail-meta' }, 'Get a WhatsApp message when a step needs your approval or a task is done or fails.'),
     ...groups.flat(),
-    h('div', { class: 'wa-label', id: 'wa-token-label' }, 'Auth Token',
+    h('div', { class: 'wa-label', id: 'wa-token-label' }, 'Access token',
       h('span', { class: status.tokenConfigured ? 'badge token-set' : 'badge' }, status.tokenConfigured ? 'Set' : 'Not set')),
-    h('div', { class: 'hint' }, 'Read from TWILIO_AUTH_TOKEN. It is never saved or shown here.'),
+    h('div', { class: 'hint' }, 'Read from WHATSAPP_ACCESS_TOKEN. It is never saved or shown here.'),
     h('details', { class: 'setup' },
-      h('summary', {}, 'How to set up Twilio WhatsApp'),
+      h('summary', {}, 'How to set up the Meta WhatsApp Cloud API'),
       h('ol', {},
-        h('li', {}, 'Create a Twilio account and copy the Account SID.'),
-        h('li', {}, 'Open the WhatsApp Sandbox in the Twilio Console. From your phone, send ', h('code', {}, 'join <code>'),
-          ' to +1 415 523 8886. The code is shown in the Console.'),
-        h('li', {}, 'Enter the Account SID, the sender ', h('code', {}, 'whatsapp:+14155238886'), ', and your number here.'),
-        h('li', {}, 'Set ', h('code', {}, 'TWILIO_AUTH_TOKEN'), ' in the environment before starting the pool.'),
-        h('li', {}, 'Press “Send test message”.')),
-      h('p', { class: 'hint' }, 'The sandbox join lasts about 72 hours. Rejoin when messages stop arriving.')),
+        h('li', {}, 'In Meta for Developers, create an app with the WhatsApp product (a free test number is included).'),
+        h('li', {}, 'In WhatsApp → API Setup, copy the ', h('b', {}, 'Phone number ID'), ' and add your number as a recipient (a code arrives on WhatsApp).'),
+        h('li', {}, 'Create a token that does not expire: a system user in Business Settings with the whatsapp_business_messaging permission. Set it as ',
+          h('code', {}, 'WHATSAPP_ACCESS_TOKEN'), ' in the environment before starting the pool.'),
+        h('li', {}, 'Create a message template in WhatsApp Manager whose body has one variable, for example ',
+          h('code', {}, 'Agent pool update: {{1}}'), ', and enter its name here once it is approved.'),
+        h('li', {}, 'Press “Send test message”: it first reads the sending number, then sends.')),
+      h('p', { class: 'hint' }, 'Without a template, the pool can message you only within 24 hours of your last message to the number.')),
     statusLine,
     h('div', { class: 'approval-buttons' }, testButton, saveButton));
   $('whatsapp-body').replaceChildren(form);

@@ -150,34 +150,41 @@ With these variables, the server watches a ClickUp list and creates in the pool 
 
 ## WhatsApp notifications
 
-The pool can send a WhatsApp message to your phone when a step is waiting for your approval and when a task is done or fails. It uses the **Twilio WhatsApp API**: one REST call with Node's built-in `fetch`, no extra dependency. The Meta WhatsApp Business Cloud API was not chosen because it needs a verified Meta business, a registered business number and pre-approved templates, which is too much setup for a personal tool.
+The pool can send a WhatsApp message to your phone when a step is waiting for your approval and when a task is done or fails. It uses the **Meta WhatsApp Business Cloud API** (Graph API): one `POST /{version}/{phone-number-id}/messages` call with Node's built-in `fetch`, no extra dependency.
+
+**The 24-hour rule.** Meta lets a business message a person freely only within 24 hours of that person's last message to the number. A notification that arrives later has to start the conversation with an **approved message template**. So there are two modes:
+
+- **With a template** (recommended): the notification is sent as the template, with the text as its one variable. It always arrives.
+- **Without one:** it is sent as free text, and arrives only if you messaged the number in the last 24 hours.
 
 **What you need to provide**
 
-1. A Twilio account.
-2. The **Account SID** (Twilio Console → Account info).
-3. The **Auth Token**, as the environment variable `TWILIO_AUTH_TOKEN`. It is read only from the environment: it is never saved, logged or shown in the board.
-4. The **sender**: `whatsapp:+14155238886` for the Twilio Sandbox, or your Twilio-approved WhatsApp sender.
-5. **Your WhatsApp number** in international (E.164) format, e.g. `+34600111222`.
-6. The **sandbox join**: in the Twilio Console open Messaging → Try it out → Send a WhatsApp message, and from your phone send `join <code>` to `+1 415 523 8886` (the code is shown there). The join lasts about 72 hours; when messages stop arriving (Twilio error 63015), send it again. With an approved production sender there is no join, but WhatsApp's 24-hour window and template rules apply.
+1. A Meta developer app with the WhatsApp product (Meta for Developers). It comes with a free test number.
+2. The **Phone number ID** (WhatsApp → API Setup). It is the ID of the sending number, not the phone number.
+3. Your own number as an allowed recipient (API Setup → "To" → add it; a code arrives on WhatsApp). Needed with the test number.
+4. An **access token**, as the environment variable `WHATSAPP_ACCESS_TOKEN`. The one in API Setup lasts about 24 hours; for something permanent create a system user in Business Settings and a token with the `whatsapp_business_messaging` permission. The token is read only from the environment: it is never saved, logged or shown in the board.
+5. A **message template** whose body has exactly one variable and does not start or end with it, for example `Agent pool update: {{1}}`. Create it in WhatsApp Manager, wait for approval, and enter its name.
+6. **Your WhatsApp number** in international (E.164) format, e.g. `+34600111222`.
 
 **Setting it up**
 
 ```sh
-export TWILIO_AUTH_TOKEN=your-auth-token
+export WHATSAPP_ACCESS_TOKEN=your-token
 npm start
 ```
 
-Then click **WhatsApp** in the board's header, fill in the Account SID, the sender and your number, press **Save** and then **Send test message**. The result, or Twilio's error message, is shown in the dialog. The settings are saved in `data/whatsapp.json` (not versioned, readable only by you); the header shows `WhatsApp on` when everything is set.
+Then click **WhatsApp** in the board's header, fill in the phone number ID, your number and the template, press **Save** and then **Send test message**. The test first reads the sending number with the [WhatsApp Account Number API](https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/whatsapp-account-number/whatsapp-account-number-api) (so a wrong ID or an expired token is reported as that), then sends. The settings are saved in `data/whatsapp.json` (not versioned, readable only by you); the header shows `WhatsApp on` when the ID, the number and the token are set.
 
 | Variable | |
 |---|---|
-| `TWILIO_AUTH_TOKEN` | Auth Token (required; environment only) |
-| `TWILIO_ACCOUNT_SID` | Account SID (optional; overrides the saved value) |
-| `TWILIO_WHATSAPP_FROM` | Sender, e.g. `whatsapp:+14155238886` (optional; overrides the saved value) |
+| `WHATSAPP_ACCESS_TOKEN` | Access token (required; environment only) |
+| `WHATSAPP_PHONE_NUMBER_ID` | Phone number ID (optional; overrides the saved value) |
 | `AGENTS_POOL_WHATSAPP_TO` | Your number, e.g. `+34600111222` (optional; overrides the saved value) |
+| `WHATSAPP_TEMPLATE` | Template name (optional; overrides the saved value) |
+| `WHATSAPP_TEMPLATE_LANGUAGE` | Template language, default `en_US` (optional; overrides the saved value) |
+| `WHATSAPP_API_VERSION` | Graph API version, default `v25.0` (optional) |
 
-When a variable is set it wins over the value saved in the board, and that field is shown as "From env" and cannot be edited there. A message that cannot be sent is logged (`[whatsapp] …`) and never affects the pool or the macOS notification. A task that fails sends a message too; cancelled and interrupted tasks do not.
+When a variable is set it wins over the value saved in the board, and that field is shown as "From env" and cannot be edited there. A message that cannot be sent is logged (`[whatsapp] …`) with Meta's error code and a hint for the common ones, and never affects the pool or the macOS notification. A task that fails sends a message too; cancelled and interrupted tasks do not.
 
 ## Structure
 
@@ -192,7 +199,7 @@ When a variable is set it wins over the value saved in the board, and that field
 | `src/skills.ts` | Builds each role's skills |
 | `src/workspace.ts` | Isolated git copies, part integration, push and pull request |
 | `src/director.ts` | The conversational Director |
-| `src/clickup.ts`, `src/notify.ts`, `src/whatsapp.ts` | ClickUp integration, system notifications and WhatsApp messages (Twilio) |
+| `src/clickup.ts`, `src/notify.ts`, `src/whatsapp.ts` | ClickUp integration, system notifications and WhatsApp messages (Meta Cloud API) |
 | `src/server.ts` | Local server and live events |
 | `public/office-rooms.js` | The office rooms: maps, desks, furniture, places for free time |
 | `public/office-dog.js` | Biscuit, the Projects office's dog: its pixel art and how it moves |
