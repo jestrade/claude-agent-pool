@@ -12,7 +12,7 @@ import { createProject, discoverRepos, projectsDirs } from './projects.ts';
 import { createPool } from './pool.ts';
 import type { Step, Task } from './types.ts';
 import {
-  formatApproval, formatDone, sendWhatsApp, SettingsError, shouldNotifyDone, shouldNotifyStep, TEST_MESSAGE, WhatsAppSettings,
+  formatApproval, formatDone, formatFailed, sendWhatsApp, SettingsError, shouldNotifyDone, shouldNotifyFailed, shouldNotifyStep, TEST_MESSAGE, WhatsAppSettings,
 } from './whatsapp.ts';
 import { assertGitRepo } from './workspace.ts';
 
@@ -95,6 +95,7 @@ scheduler.on('task', (task: Task) => {
   if (task.status === 'done') notify('Task done', task.title);
   if (shouldNotifyDone(before, task.status)) void sendWhatsApp(whatsapp.config(), formatDone(task.title));
   if (task.status === 'failed') notify('Task failed', task.title);
+  if (shouldNotifyFailed(before, task.status)) void sendWhatsApp(whatsapp.config(), formatFailed(task.title));
 });
 
 // ── ClickUp ─────────────────────────────────────────────────────────────────

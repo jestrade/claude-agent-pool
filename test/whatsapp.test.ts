@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  formatApproval, formatDone, isE164, normalizeNumber, resolveConfig, sendWhatsApp, SettingsError,
-  shouldNotifyDone, shouldNotifyStep, WhatsAppSettings, type WhatsAppConfig,
+  formatApproval, formatDone, formatFailed, isE164, normalizeNumber, resolveConfig, sendWhatsApp, SettingsError,
+  shouldNotifyDone, shouldNotifyFailed, shouldNotifyStep, WhatsAppSettings, type WhatsAppConfig,
 } from '../src/whatsapp.ts';
 
 const TOKEN = 'sekret-token-123';
@@ -171,4 +171,11 @@ test('WhatsApp: environment variables win over saved values', () => {
   assert.deepEqual(partial.fromEnv, { accountSid: false, from: false, to: true });
   assert.equal(partial.accountSid, 'ACsaved');
   assert.equal(partial.to, '+447700900123');
+});
+
+test('a task that just failed is sent; cancelled and interrupted are not', () => {
+  assert.equal(formatFailed('Add login'), 'Agent pool: task failed: Add login');
+  assert.equal(shouldNotifyFailed('active', 'failed'), true);
+  assert.equal(shouldNotifyFailed('failed', 'failed'), false);
+  for (const s of ['done', 'cancelled', 'interrupted'] as const) assert.equal(shouldNotifyFailed('active', s), false, s);
 });

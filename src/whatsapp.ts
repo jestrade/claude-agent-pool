@@ -71,11 +71,20 @@ export function formatDone(task: string): string {
   return cap(`Agent pool: task done: ${clean(task)}`);
 }
 
+export function formatFailed(task: string): string {
+  return cap(`Agent pool: task failed: ${clean(task)}`);
+}
+
 export const TEST_MESSAGE = 'Agent pool: test message. WhatsApp notifications are working.';
 
 /** A step has just started waiting for approval (not a repeat of the same status). */
 export function shouldNotifyStep(before: Step['status'] | undefined, status: Step['status']): boolean {
   return status === 'awaiting_approval' && before !== 'awaiting_approval';
+}
+
+/** A running task has just failed. Cancelled (by the user) and interrupted (server stop) do not count. */
+export function shouldNotifyFailed(before: Task['status'] | undefined, status: Task['status']): boolean {
+  return before === 'active' && status === 'failed';
 }
 
 /** A running task has just finished well. Failed, cancelled and interrupted do not count. */

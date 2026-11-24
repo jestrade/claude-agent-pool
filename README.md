@@ -44,7 +44,7 @@ triage → spec → research → tech design   ┐   (code tasks)
 - **Integration:** the Integrator commits the approved changes on the task branch and writes the pull request. The branch is pushed and the pull request opened **only when you approve that step**.
 - **Cancel and resume:** a running task can be cancelled (its agents stop). A cancelled, failed or interrupted task resumes keeping the finished work; if it failed on rejections, it gets one more round.
 - **Voice:** the Speak button (Alt+M) dictates (it keeps listening through pauses until you press it again; the text stays in the box until you press Send, and Clear empties it), and the Voice option reads replies and alerts aloud. It uses the browser's speech features; best in Chrome or Safari.
-- **Notifications:** macOS notifications when a step needs your approval or a task finishes or fails (`AGENTS_POOL_NOTIFY=0` turns them off), and optional WhatsApp messages when a step needs your approval or a task is done (see [WhatsApp notifications](#whatsapp-notifications)).
+- **Notifications:** macOS notifications when a step needs your approval or a task finishes or fails (`AGENTS_POOL_NOTIFY=0` turns them off), and optional WhatsApp messages when a step needs your approval or a task is done or fails (see [WhatsApp notifications](#whatsapp-notifications)).
 
 ## Dashboards
 
@@ -150,7 +150,7 @@ With these variables, the server watches a ClickUp list and creates in the pool 
 
 ## WhatsApp notifications
 
-The pool can send a WhatsApp message to your phone when a step is waiting for your approval and when a task is done. It uses the **Twilio WhatsApp API**: one REST call with Node's built-in `fetch`, no extra dependency. The Meta WhatsApp Business Cloud API was not chosen because it needs a verified Meta business, a registered business number and pre-approved templates, which is too much setup for a personal tool.
+The pool can send a WhatsApp message to your phone when a step is waiting for your approval and when a task is done or fails. It uses the **Twilio WhatsApp API**: one REST call with Node's built-in `fetch`, no extra dependency. The Meta WhatsApp Business Cloud API was not chosen because it needs a verified Meta business, a registered business number and pre-approved templates, which is too much setup for a personal tool.
 
 **What you need to provide**
 
@@ -177,7 +177,7 @@ Then click **WhatsApp** in the board's header, fill in the Account SID, the send
 | `TWILIO_WHATSAPP_FROM` | Sender, e.g. `whatsapp:+14155238886` (optional; overrides the saved value) |
 | `AGENTS_POOL_WHATSAPP_TO` | Your number, e.g. `+34600111222` (optional; overrides the saved value) |
 
-When a variable is set it wins over the value saved in the board, and that field is shown as "From env" and cannot be edited there. A message that cannot be sent is logged (`[whatsapp] …`) and never affects the pool or the macOS notification. Failed tasks are not sent to WhatsApp.
+When a variable is set it wins over the value saved in the board, and that field is shown as "From env" and cannot be edited there. A message that cannot be sent is logged (`[whatsapp] …`) and never affects the pool or the macOS notification. A task that fails sends a message too; cancelled and interrupted tasks do not.
 
 ## Structure
 
