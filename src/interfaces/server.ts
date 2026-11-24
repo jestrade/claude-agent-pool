@@ -9,7 +9,7 @@ import { askDirector, type DirectorAction } from '../application/director.ts';
 import { deleteEntry, listProjects, readEntry, setArchived } from '../infrastructure/knowledge.ts';
 import { notify } from '../integrations/notify.ts';
 import { createProject, discoverRepos, projectsDirs } from '../infrastructure/projects.ts';
-import { createPool } from '../application/pool.ts';
+import { createPool } from '../application/pool/pool.ts';
 import type { Step, Task } from '../domain/types.ts';
 import { checkAccount, sendWhatsApp } from '../integrations/whatsapp/client.ts';
 import { formatApproval, formatDone, formatFailed, TEST_MESSAGE } from '../integrations/whatsapp/messages.ts';

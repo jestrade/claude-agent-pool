@@ -1,4 +1,4 @@
-import type { Pool } from '../application/pool.ts';
+import type { Pool } from '../application/pool/pool.ts';
 import type { Step, Task } from '../domain/types.ts';
 
 /**

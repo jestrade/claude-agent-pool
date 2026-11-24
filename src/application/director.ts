@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os';
 import type { ChatMessage } from '../infrastructure/db.ts';
-import type { Pool } from './pool.ts';
+import type { Pool } from './pool/pool.ts';
 import { runClaude } from '../infrastructure/runner.ts';
 import type { Step } from '../domain/types.ts';
 

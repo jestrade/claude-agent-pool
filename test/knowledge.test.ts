@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { contextFor, deleteEntry, listProjects, outline, projectKey, readEntry, saveEntry, setArchived } from '../src/infrastructure/knowledge.ts';
 import { stepId } from '../src/domain/pipeline.ts';
-import { createPool } from '../src/application/pool.ts';
+import { createPool } from '../src/application/pool/pool.ts';
 import { renderMarkdown } from '../public/markdown.js';
 import { APPROVED, ok, ROOT, sleep, triage } from './helpers.ts';
 

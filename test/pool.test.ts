@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { describeState, parseDirectorReply } from '../src/application/director.ts';
 import { buildPrompt, parseParts, stepId } from '../src/domain/pipeline.ts';
-import { createPool } from '../src/application/pool.ts';
+import { createPool } from '../src/application/pool/pool.ts';
 import type { RunClaudeOptions } from '../src/infrastructure/runner.ts';
 import type { StepResult } from '../src/domain/types.ts';
 import { publishBranch } from '../src/infrastructure/workspace.ts';
