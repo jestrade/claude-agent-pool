@@ -1,0 +1,18 @@
+import type { DirectorChat } from '../../application/director-chat.ts';
+import type { Pool } from '../../application/pool/pool.ts';
+import type { ClickUpSync } from '../../integrations/clickup.ts';
+import type { WhatsAppSettings } from '../../integrations/whatsapp/settings.ts';
+import type { EventHub } from './events.ts';
+
+/** What the routes work with. Built once, in server.ts. */
+export interface AppContext {
+  pool: Pool;
+  hub: EventHub;
+  chat: DirectorChat;
+  whatsapp: WhatsAppSettings;
+  clickUp: ClickUpSync | null;
+  /** The folders where the user's projects live; the first one is where new projects are created. */
+  projectDirs: string[];
+  /** Registered projects plus the repositories found in the projects folders. */
+  allProjects(): string[];
+}

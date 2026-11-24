@@ -193,11 +193,12 @@ Dependencies point inwards: `interfaces` → `application` → `domain`; `infras
 | Path                                                 | Contents                                                                                      |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `roles/`                                             | Instructions, permissions, model and skills of each role                                      |
-| `src/domain/`                                        | Pure task logic: types, models, roles, deliverables (steps per task kind), pipeline (Prioritizer decision, parts, rework) and the scheduler (dependencies, queue, concurrency, escalation, cancel, resume) |
-| `src/application/`                                   | `pool.ts` ties everything together and publishes the pull request on approval; `director.ts` is the conversational Director |
+| `src/domain/`                                        | Pure task logic: types, models, roles, the scheduler (dependencies, queue, concurrency, escalation, cancel, resume), the pipeline (Prioritizer decision, parts, rework) and `deliverables/` (one file per kind of task: steps and prompts) |
+| `src/application/pool/`                              | The pool: `pool.ts` wires everything; `task-factory`, `closers` (what approving the last step does per kind), `artifact-publisher`, `part-integration` and `profiles` |
+| `src/application/`                                   | `director.ts` (the conversational Director) and `director-chat.ts` (its message queue and actions) |
 | `src/infrastructure/`                                | Outside world: `db`, `runner` (starts Claude Code), `workspace` (isolated git copies, push, PR), `skills`, `sources`, `knowledge`, `projects` (finds repositories, creates projects), `access` (token) |
-| `src/integrations/`                                  | ClickUp, macOS notifications and WhatsApp messages (Meta Cloud API)                           |
-| `src/interfaces/`                                    | Entry points: `server.ts` (local server and live events) and `cli.ts`                         |
+| `src/integrations/`                                  | ClickUp, macOS notifications, `notifications.ts` (when to tell the user) and `whatsapp/` (settings, Meta client, messages) |
+| `src/interfaces/`                                    | Entry points: `server.ts` (configuration and wiring), `cli.ts`, and `http/` (route table, live events, one file per resource in `routes/`) |
 | `public/office-rooms.js`                             | The office rooms: maps, desks, furniture, places for free time                                |
 | `public/office-dog.js`                               | Leia, the Projects office's dog: its pixel art and how it moves                               |
 | `scripts/remote.mjs`                                 | The Tailscale launcher for remote access                                                      |
