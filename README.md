@@ -111,6 +111,8 @@ The board shows a pixel-art office where every agent has a desk. It has two room
 | Free time | Free: makes coffee, waters the plants, watches TV or reads on the sofa, reads at the bookshelf, chats with a colleague, or rests at the desk; it walks only between activities |
 | Director with **♪** or **?** | Speaking or listening to you |
 
+**Biscuit**, the Projects office's dog, walks around on its own, sits and naps (a "z" appears while it sleeps). Free people sometimes walk over to pet it: it stays still, and a heart shows while they do. Its art is original, drawn from the text grids in `public/office-dog.js`.
+
 Hover a character to see what it is doing; click it to change its name, description and character. The art comes from [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents) (MIT), based on Metro City by JIK-A-4; characters are generated with `scripts/build-pixel-assets.mjs` (see `public/office/NOTICE.md`).
 
 ## Remote access (Tailscale)
@@ -193,6 +195,7 @@ When a variable is set it wins over the value saved in the board, and that field
 | `src/clickup.ts`, `src/notify.ts`, `src/whatsapp.ts` | ClickUp integration, system notifications and WhatsApp messages (Twilio) |
 | `src/server.ts` | Local server and live events |
 | `public/office-rooms.js` | The office rooms: maps, desks, furniture, places for free time |
+| `public/office-dog.js` | Biscuit, the Projects office's dog: its pixel art and how it moves |
 | `src/projects.ts` | Finds your repositories and creates new local projects |
 | `src/access.ts`, `scripts/remote.mjs` | Remote access control (token) and the Tailscale launcher |
 | `public/` | Web board; `public/office.js` is the office engine and `public/office/` its art |

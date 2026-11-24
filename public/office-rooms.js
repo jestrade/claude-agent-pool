@@ -96,7 +96,7 @@ const pair = (a, b) => [{ tile: a, dir: 'right' }, { tile: b, dir: 'left' }];
 
 /** One room: its map, desks and furniture, and how to move around in it. */
 class Room {
-  constructor({ id, label, desks, furniture, chats }) {
+  constructor({ id, label, desks, furniture, chats, dog = null }) {
     this.id = id;
     this.label = label;
     this.tiles = buildTiles();
@@ -104,6 +104,7 @@ class Room {
     this.furniture = furniture;
     this.stations = SHARED_STATIONS;
     this.chats = chats; // pairs of places where two people talk face to face
+    this.dog = dog; // { name, home }: the room's dog, if it has one
     this.seatKeys = new Set(SOFA_SEATS.map((seat) => key(...seat.tile)));
     this.blocked = new Set();
     for (const [, c, r, w, h, opts] of furniture) {
@@ -171,6 +172,9 @@ class Room {
       if (!this.walkable(...tile) && !this.seatKeys.has(key(...tile))) out.push(`${this.id}: ${name} is not a free tile`);
       else if (this.findPath(home, tile) === null) out.push(`${this.id}: ${name} cannot be reached`);
     }
+    if (this.dog && (!this.walkable(...this.dog.home) || this.findPath(home, this.dog.home) === null)) {
+      out.push(`${this.id}: the dog's home is not a free tile that can be reached`);
+    }
     for (const [name, c, r, w, h, opts] of this.furniture) {
       if (c < 0 || r < 0 || c + w > COLS || r + h > ROWS) out.push(`${this.id}: ${name} is outside the map`);
       if (opts.wall || opts.over || opts.floor) continue;
@@ -218,6 +222,7 @@ const PROJECTS = new Room({
     pair([9, 15], [10, 15]), pair([12, 15], [13, 15]), pair([4, 12], [5, 12]),
     pair([12, 6], [13, 6]), pair([19, 7], [20, 7]), pair([24, 10], [25, 10]),
   ],
+  dog: { name: 'Biscuit', home: [13, 12] },
 });
 
 /** The rooms, in the order of the tabs. */

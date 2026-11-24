@@ -6,6 +6,7 @@
 // 16 px tiles, furniture sorted by depth, and characters that walk around the
 // office with path finding.
 
+import { Dog, dogSprites } from './office-dog.js';
 import { COLORS, COLS, key, LOUNGE_FLOOR, ROOMS, ROWS, roomOfRole, T, WALL, WORK_FLOOR } from './office-rooms.js';
 
 const WALK_SPEED = 48; // px per second
@@ -222,12 +223,13 @@ const pick = (list) => list[Math.floor(Math.random() * list.length)];
 /** Time spent at each free-time activity, in seconds. */
 const DURATION = {
   coffee: () => rand(16, 22), plant: () => rand(10, 16), tv: () => rand(30, 60), readSofa: () => rand(25, 50),
-  readShelf: () => rand(15, 28), rest: () => rand(25, 60), stand: () => rand(8, 16),
+  readShelf: () => rand(15, 28), pet: () => rand(9, 18), rest: () => rand(25, 60), stand: () => rand(8, 16),
 };
 
 class Agent {
-  constructor(role, crew, taken) {
+  constructor(role, crew, taken, dogs = new Map()) {
     this.role = role;
+    this.dogs = dogs; // room id → the room's dog
     this.room = roomOfRole(role);
     this.crew = crew; // every agent in the office, to find someone to talk to
     this.taken = taken; // spots in use: tile key → agent
@@ -332,6 +334,14 @@ class Agent {
       const plants = this.freeSpots(this.room.stations.plant);
       const shelf = this.freeSpots(this.room.stations.shelf);
       const chat = this.findChat();
+      const dog = this.dogs.get(this.room.id);
+      const petSpots = dog && !dog.busy ? dog.petSpots((tile) => this.taken.has(this.spotKey(tile))) : [];
+      if (petSpots.length) {
+        options.push([2.5, () => {
+          this.begin('pet', [pick(petSpots)]);
+          if (this.act) dog.hold(this);
+        }]);
+      }
       if (coffee.length) options.push([2, () => this.begin('coffee', [pick(coffee)])]);
       if (plants.length) options.push([1.5, () => this.begin('plant', [pick(plants)])]);
       if (sofa.length) options.push([2, () => this.begin('tv', [pick(sofa)])]);
@@ -368,6 +378,15 @@ class Agent {
       const [c, r] = act.spot.tile;
       if (this.col !== c || this.row !== r) return this.cancelActivity(); // could not get there
       this.dir = act.spot.dir;
+      if (act.kind === 'pet') {
+        const dog = this.dogs.get(this.room.id);
+        if (!dog || dog.held !== this) return this.cancelActivity();
+        if (dog.path.length) return; // still settling: wait a moment
+        if (Math.abs(dog.col - c) + Math.abs(dog.row - r) !== 1) return this.cancelActivity();
+        this.dir = dog.col > c ? 'right' : dog.col < c ? 'left' : dog.row > r ? 'down' : 'up';
+        Object.assign(act, { phase: 'do', t: 0 });
+        return;
+      }
       if (act.kind === 'chat') {
         act.here = true;
         const other = act.partner.act;
@@ -487,6 +506,7 @@ export function mountOffice(container) {
   const ctx = canvas.getContext('2d');
   const agents = new Map();
   const taken = new Map(); // free-time spots in use
+  const dogs = new Map(ROOMS.filter((r) => r.dog).map((r) => [r.id, new Dog(r)]));
   let views = {};
   let active = ROOMS[0].id; // the room on screen
   let scale = 3;
@@ -586,6 +606,22 @@ export function mountOffice(container) {
         },
       });
     }
+    const dog = dogs.get(room.id);
+    if (dog) {
+      const f = dog.frame();
+      const sprite = dogSprites()[f.art];
+      people.push({
+        z: dog.y,
+        draw: () => {
+          if (!f.mirror) return ctx.drawImage(sprite, f.x, f.y);
+          ctx.save();
+          ctx.translate(f.x + f.w, f.y);
+          ctx.scale(-1, 1);
+          ctx.drawImage(sprite, 0, 0);
+          ctx.restore();
+        },
+      });
+    }
     items.sort((a, b) => a.z - b.z);
     for (const it of items) it.draw();
     people.sort((a, b) => a.z - b.z);
@@ -593,6 +629,41 @@ export function mountOffice(container) {
 
     // On top of everything: names and speech bubbles.
     for (const a of present) drawOverlay(a, views[a.role] ?? {}, time);
+    if (dog) drawDogOverlay(dog, time);
+  }
+
+  /** The dog's name tag, a heart while it is petted and "z" while it sleeps. */
+  function drawDogOverlay(dog, time) {
+    const f = dog.frame();
+    const cx = f.x + f.w / 2;
+    ctx.font = 'bold 5px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const w = ctx.measureText(dog.name).width + 4;
+    const ly = f.y + f.h + 3;
+    ctx.fillStyle = 'rgba(15,18,24,0.72)';
+    roundRect(cx - w / 2, ly - 3.5, w, 7, 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillText(dog.name, cx, ly + 0.3);
+
+    const bubble = dog.petted ? { text: '♥', bg: '#ffffff', fg: '#d0342c' }
+      : dog.pose === 'sleep' ? { text: 'z'.repeat(1 + (Math.floor(time / 700) % 3)), bg: '#e7eaf0', fg: '#1b1f27' } : null;
+    if (!bubble) return;
+    const bob = reduceMotion ? 0 : Math.round(Math.sin(time / 250));
+    ctx.font = 'bold 7px ui-sans-serif, system-ui, sans-serif';
+    const bw = Math.max(11, ctx.measureText(bubble.text).width + 6);
+    const by = f.y - 6 + bob;
+    ctx.fillStyle = bubble.bg;
+    roundRect(cx - bw / 2, by - 5, bw, 10, 3);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(cx - 2, by + 5);
+    ctx.lineTo(cx + 2, by + 5);
+    ctx.lineTo(cx, by + 8);
+    ctx.fill();
+    ctx.fillStyle = bubble.fg;
+    ctx.fillText(bubble.text, cx, by + 0.5);
   }
 
   /** A TV screen: dark when nobody watches, flickering colors when someone does. */
@@ -723,7 +794,10 @@ export function mountOffice(container) {
   function loop(now) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (!reduceMotion) for (const a of agents.values()) a.update(dt);
+    if (!reduceMotion) {
+      for (const a of agents.values()) a.update(dt);
+      for (const d of dogs.values()) d.update(dt);
+    }
     draw(now);
     raf = requestAnimationFrame(loop);
   }
@@ -734,7 +808,7 @@ export function mountOffice(container) {
       views = next;
       for (const role of Object.keys(next)) {
         if (!roomOfRole(role)) continue; // roles without a desk are not in the office
-        if (!agents.has(role)) agents.set(role, new Agent(role, agents, taken));
+        if (!agents.has(role)) agents.set(role, new Agent(role, agents, taken, dogs));
         agents.get(role).view = next[role];
       }
       if (reduceMotion) {
@@ -782,12 +856,13 @@ export function portrait(id, size = 32, full = false) {
 export function simulateIdle(seconds, dt = 0.1) {
   const crew = new Map();
   const taken = new Map();
+  const dogs = new Map(ROOMS.filter((r) => r.dog).map((r) => [r.id, new Dog(r)]));
   for (const role of ROOMS.flatMap((room) => Object.keys(room.desks))) {
-    const agent = new Agent(role, crew, taken);
+    const agent = new Agent(role, crew, taken, dogs);
     agent.view = { mode: 'idle' };
     crew.set(role, agent);
   }
-  const stats = { activities: {}, walking: 0, total: 0, doubleBooked: 0 };
+  const stats = { activities: {}, walking: 0, total: 0, doubleBooked: 0, dogMoves: 0, dogPoses: new Set(), dogOnSpots: 0 };
   const seen = new Set();
   for (let t = 0; t < seconds; t += dt) {
     for (const a of crew.values()) {
@@ -798,6 +873,13 @@ export function simulateIdle(seconds, dt = 0.1) {
         seen.add(a.act);
         stats.activities[a.act.kind] = (stats.activities[a.act.kind] ?? 0) + 1;
       }
+    }
+    for (const dog of dogs.values()) {
+      const before = `${dog.col},${dog.row}`;
+      dog.update(dt);
+      if (`${dog.col},${dog.row}` !== before) stats.dogMoves++;
+      stats.dogPoses.add(dog.pose);
+      if (dog.avoid.has(key(dog.col, dog.row)) && !dog.path.length) stats.dogOnSpots++;
     }
     const spots = new Map();
     for (const a of crew.values()) {
