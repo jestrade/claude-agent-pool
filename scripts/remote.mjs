@@ -27,7 +27,7 @@ if (serve.status !== 0) {
   process.exit(1);
 }
 
-const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(root, 'src', 'server.ts')], {
+const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(root, 'src', 'interfaces', 'server.ts')], {
   stdio: 'inherit',
   env: { ...process.env, AGENTS_POOL_ALLOWED_HOSTS: host },
 });
