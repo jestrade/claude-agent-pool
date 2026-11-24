@@ -11,9 +11,10 @@ import { notify } from '../integrations/notify.ts';
 import { createProject, discoverRepos, projectsDirs } from '../infrastructure/projects.ts';
 import { createPool } from '../application/pool.ts';
 import type { Step, Task } from '../domain/types.ts';
-import {
-  checkAccount, formatApproval, formatDone, formatFailed, sendWhatsApp, SettingsError, shouldNotifyDone, shouldNotifyFailed, shouldNotifyStep, TEST_MESSAGE, WhatsAppSettings,
-} from '../integrations/whatsapp.ts';
+import { checkAccount, sendWhatsApp } from '../integrations/whatsapp/client.ts';
+import { formatApproval, formatDone, formatFailed, TEST_MESSAGE } from '../integrations/whatsapp/messages.ts';
+import { SettingsError, WhatsAppSettings } from '../integrations/whatsapp/settings.ts';
+import { shouldNotifyDone, shouldNotifyFailed, shouldNotifyStep } from '../integrations/notifications.ts';
 import { assertGitRepo } from '../infrastructure/workspace.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
