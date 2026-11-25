@@ -148,6 +148,22 @@ With these variables, the server watches a ClickUp list and creates in the pool 
 | `CLICKUP_DONE_STATUS` | Status to move the task to when it finishes (optional, e.g. `review`) |
 | `CLICKUP_INTERVAL`    | Seconds between checks (default 60, minimum 15)                       |
 
+## Billing
+
+The **Billing** tab shows what each Google Cloud project (Firebase ones included) cost per month, from the Cloud Billing export to BigQuery. Costs are net of credits and come from the `bq` command, so it needs `gcloud auth login` on the machine that runs the server.
+
+1. In Cloud Console → Billing → Billing export → Standard usage cost, turn the export on and pick a dataset. The table `gcp_billing_export_v1_…` appears a few hours later and only holds data from the day the export was turned on.
+2. Start the server with the table and the dataset's region:
+
+```bash
+BILLING_TABLE=my-project.firebase_billing.gcp_billing_export_v1_XXXXXX_XXXXXX_XXXXXX BILLING_LOCATION=southamerica-east1 npm start
+```
+
+| Variable           |                                                                         |
+| ------------------ | ----------------------------------------------------------------------- |
+| `BILLING_TABLE`    | The export table as `project.dataset.table`. Without it the tab says billing is not set up |
+| `BILLING_LOCATION` | Region of the export dataset (default `US`)                             |
+
 ## WhatsApp notifications
 
 The pool can send a WhatsApp message to your phone when a step is waiting for your approval and when a task is done or fails. It uses the **Meta WhatsApp Business Cloud API** (Graph API): one `POST /{version}/{phone-number-id}/messages` call with Node's built-in `fetch`, no extra dependency.

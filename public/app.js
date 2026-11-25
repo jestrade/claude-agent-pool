@@ -688,9 +688,92 @@ async function openKnowledge(ref) {
   );
 }
 
+// ── Billing ─────────────────────────────────────────────────────────────────
+
+const billing = { loaded: false, loading: false, months: 6, data: null, error: null };
+
+/** Loads the costs when the tab is first shown, and again on Refresh: the query takes a few seconds, so it is not run at startup. */
+async function loadBilling(force = false) {
+  if (billing.loading || (billing.loaded && !force)) return;
+  billing.loading = true;
+  billing.error = null;
+  renderBilling();
+  try {
+    const res = await fetch(`/api/billing?months=${billing.months}`);
+    billing.data = await res.json();
+    billing.loaded = res.ok;
+    billing.error = res.ok ? null : billing.data.error || 'Could not load the costs.';
+  } catch {
+    billing.error = 'Could not reach the server.';
+  }
+  billing.loading = false;
+  renderBilling();
+}
+
+function formatCurrency(amount, currency) {
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount);
+  } catch {
+    return `${amount.toFixed(2)} ${currency}`;
+  }
+}
+
+function renderBilling() {
+  const root = $('billing');
+  const controls = h('div', { class: 'billing-controls' },
+    h('label', {}, 'Last ',
+      h('select', {
+        'aria-label': 'Months to show',
+        disabled: billing.loading,
+        onchange: (e) => { billing.months = Number(e.target.value); loadBilling(true); },
+      }, [1, 3, 6, 12].map((n) => h('option', { value: n, selected: n === billing.months }, `${n} month${n === 1 ? '' : 's'}`))),
+    ),
+    h('button', { class: 'ghost small-btn', type: 'button', disabled: billing.loading, onclick: () => loadBilling(true) }, billing.loading ? 'Loading…' : 'Refresh'));
+
+  if (billing.data && billing.data.configured === false) {
+    return root.replaceChildren(h('div', { class: 'empty' },
+      'Billing is not set up. Set BILLING_TABLE (project.dataset.table) and BILLING_LOCATION, then restart the server. See the README, section Billing.'));
+  }
+  if (billing.error) {
+    return root.replaceChildren(controls, h('div', { class: 'form-error', role: 'alert' }, billing.error));
+  }
+  if (!billing.data) return root.replaceChildren(controls, h('div', { class: 'empty' }, 'Loading…'));
+
+  const projects = billing.data.projects;
+  if (!projects.length) {
+    return root.replaceChildren(controls, h('div', { class: 'empty' },
+      'The export has no costs for this period yet. Google writes the first rows a few hours after the export is turned on.'));
+  }
+
+  const months = [...new Set(projects.flatMap((p) => p.months.map((m) => m.month)))].sort();
+  const cell = (p, month) => p.months.find((m) => m.month === month)?.cost;
+  const cellText = (v, currency) => (v === undefined ? '–' : formatCurrency(v, currency));
+  const currencies = [...new Set(projects.map((p) => p.currency))];
+
+  const table = h('table', { class: 'billing-table' },
+    h('thead', {}, h('tr', {},
+      h('th', { scope: 'col' }, 'Project'),
+      months.map((m) => h('th', { scope: 'col', class: 'num' }, m)),
+      h('th', { scope: 'col', class: 'num' }, 'Total'))),
+    h('tbody', {}, projects.map((p) => h('tr', {},
+      h('th', { scope: 'row' }, p.projectId, currencies.length > 1 ? h('span', { class: 'kb-path' }, ` ${p.currency}`) : null),
+      months.map((m) => h('td', { class: 'num' }, cellText(cell(p, m), p.currency))),
+      h('td', { class: 'num total' }, formatCurrency(p.total, p.currency))))),
+    h('tfoot', {}, currencies.map((currency) => {
+      const own = projects.filter((p) => p.currency === currency);
+      return h('tr', {},
+        h('th', { scope: 'row' }, currencies.length > 1 ? `All projects (${currency})` : 'All projects'),
+        months.map((m) => h('td', { class: 'num' }, formatCurrency(own.reduce((n, p) => n + (cell(p, m) ?? 0), 0), currency))),
+        h('td', { class: 'num total' }, formatCurrency(own.reduce((n, p) => n + p.total, 0), currency)));
+    })));
+
+  root.replaceChildren(controls, h('div', { class: 'billing-scroll' }, table),
+    h('p', { class: 'kb-path' }, 'Net of credits, by usage month. Includes every Google Cloud project on the billing account, not only Firebase ones.'));
+}
+
 // ── Board tabs ──────────────────────────────────────────────────────────────
 
-const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge'];
+const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge', 'billing'];
 
 function showTab(name, focus = false) {
   for (const id of BOARD_TABS) {
@@ -702,6 +785,7 @@ function showTab(name, focus = false) {
     $(`panel-${id}`).hidden = !on;
     if (on && focus) tab.focus();
   }
+  if (name === 'billing') loadBilling();
   try { localStorage.setItem('board-tab', name); } catch { /* no storage */ }
 }
 

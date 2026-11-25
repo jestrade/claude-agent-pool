@@ -1,5 +1,6 @@
 import type { DirectorChat } from '../../application/director-chat.ts';
 import type { Pool } from '../../application/pool/pool.ts';
+import type { BillingSource } from '../../integrations/billing/source.ts';
 import type { ClickUpSync } from '../../integrations/clickup.ts';
 import type { GmailSettings } from '../../integrations/gmail/settings.ts';
 import type { WhatsAppSettings } from '../../integrations/whatsapp/settings.ts';
@@ -13,6 +14,8 @@ export interface AppContext {
   whatsapp: WhatsAppSettings;
   gmail: GmailSettings;
   clickUp: ClickUpSync | null;
+  /** Where the project costs come from; null until BILLING_TABLE is set. */
+  billing: BillingSource | null;
   /** The folders where the user's projects live; the first one is where new projects are created. */
   projectDirs: string[];
   /** Registered projects plus the repositories found in the projects folders. */

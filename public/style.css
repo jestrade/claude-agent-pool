@@ -292,6 +292,17 @@ input:disabled { opacity: .6; cursor: not-allowed; }
 .office-tabs { margin-bottom: 8px; }
 .tab .count { margin-left: 6px; }
 
+/* Billing */
+.billing-controls { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+.billing-scroll { overflow-x: auto; }
+.billing-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.billing-table th, .billing-table td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: left; white-space: nowrap; }
+.billing-table thead th { color: var(--muted); font-size: 12px; font-weight: 600; }
+.billing-table tbody th, .billing-table tfoot th { font-weight: 600; }
+.billing-table .num { text-align: right; }
+.billing-table .total { font-weight: 600; }
+.billing-table tfoot th, .billing-table tfoot td { border-top: 2px solid var(--line); border-bottom: 0; }
+
 /* Knowledge base */
 .kb-project { margin: 6px 0 10px; }
 .kb-project > summary { cursor: pointer; padding: 4px 0; }
