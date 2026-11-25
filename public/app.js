@@ -771,9 +771,121 @@ function renderBilling() {
     h('p', { class: 'kb-path' }, 'Net of credits, by usage month. Includes every Google Cloud project on the billing account, not only Firebase ones.'));
 }
 
+// ── Claude usage ────────────────────────────────────────────────────────────
+
+const usage = { loaded: false, loading: false, days: 30, data: null, error: null };
+
+/** Loads the consumption when the tab is first shown, and again on Refresh: reading the transcripts takes a moment the first time. */
+async function loadUsage(force = false) {
+  if (usage.loading || (usage.loaded && !force)) return;
+  usage.loading = true;
+  usage.error = null;
+  renderUsage();
+  try {
+    const res = await fetch(`/api/claude-usage?days=${usage.days}`);
+    usage.data = await res.json();
+    usage.loaded = res.ok;
+    usage.error = res.ok ? null : usage.data.error || 'Could not load the usage.';
+  } catch {
+    usage.error = 'Could not reach the server.';
+  }
+  usage.loading = false;
+  renderUsage();
+}
+
+const usd = (n) => formatCurrency(n, 'USD');
+const compact = (n) => new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+const modelLabel = (id) => id.replace(/^claude-/, '');
+const shareOf = (part, whole) => (whole > 0 ? part / whole : 0);
+
+/** A cell with the number and a thin bar showing its share of the whole. */
+function shareCell(value, whole) {
+  const pct = Math.round(shareOf(value, whole) * 100);
+  return h('td', { class: 'num' },
+    h('span', { class: 'usage-share', title: `${pct}%` }, h('span', { style: `width:${pct}%` })), usd(value));
+}
+
+function usageTile(label, value, note) {
+  return h('div', { class: 'usage-tile' }, h('div', { class: 'usage-tile-label' }, label),
+    h('div', { class: 'usage-tile-value' }, value), note ? h('div', { class: 'kb-path' }, note) : null);
+}
+
+function renderUsage() {
+  const root = $('claude-usage');
+  const controls = h('div', { class: 'billing-controls' },
+    h('label', {}, 'Period ',
+      h('select', {
+        'aria-label': 'Period to show',
+        disabled: usage.loading,
+        onchange: (e) => { usage.days = Number(e.target.value); loadUsage(true); },
+      }, [[7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days'], [0, 'All time']]
+        .map(([n, t]) => h('option', { value: n, selected: n === usage.days }, t)))),
+    h('button', { class: 'ghost small-btn', type: 'button', disabled: usage.loading, onclick: () => loadUsage(true) }, usage.loading ? 'Loading…' : 'Refresh'));
+
+  if (usage.error) return root.replaceChildren(controls, h('div', { class: 'form-error', role: 'alert' }, usage.error));
+  if (!usage.data) return root.replaceChildren(controls, h('div', { class: 'empty' }, 'Loading…'));
+
+  const d = usage.data;
+  if (!d.totals.sessions) {
+    return root.replaceChildren(controls, h('div', { class: 'empty' }, 'No Claude Code sessions with cost data in this period.'));
+  }
+  const t = d.totals;
+  const promptTokens = t.inputTokens + t.cacheReadTokens + t.cacheWriteTokens;
+  const tiles = h('div', { class: 'usage-tiles' },
+    usageTile('Total cost', usd(t.cost), `${t.sessions} sessions`),
+    usageTile('Avg per session', usd(t.cost / t.sessions)),
+    usageTile('Output tokens', compact(t.outputTokens)),
+    usageTile('Input tokens', compact(t.inputTokens), `${compact(t.cacheWriteTokens)} cache writes`),
+    usageTile('Cache hit rate', `${Math.round(shareOf(t.cacheReadTokens, promptTokens) * 100)}%`, `${compact(t.cacheReadTokens)} read from cache`));
+
+  const num = (label) => h('th', { scope: 'col', class: 'num' }, label);
+  const byModel = h('table', { class: 'billing-table' },
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Model'), num('Sessions'), num('Input'), num('Output'), num('Cache read'), num('Cache write'), num('Cost'))),
+    h('tbody', {}, d.byModel.map((m) => h('tr', {},
+      h('th', { scope: 'row' }, modelLabel(m.model)),
+      h('td', { class: 'num' }, m.sessions),
+      h('td', { class: 'num' }, compact(m.inputTokens)),
+      h('td', { class: 'num' }, compact(m.outputTokens)),
+      h('td', { class: 'num' }, compact(m.cacheReadTokens)),
+      h('td', { class: 'num' }, compact(m.cacheWriteTokens)),
+      shareCell(m.cost, t.cost)))));
+
+  const models = d.byModel.map((m) => m.model);
+  const byProject = h('table', { class: 'billing-table' },
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Project'), num('Sessions'),
+      models.map((m) => num(modelLabel(m))), num('Cost'))),
+    h('tbody', {}, d.byProject.map((p) => h('tr', {},
+      h('th', { scope: 'row', title: p.path }, p.project),
+      h('td', { class: 'num' }, p.sessions),
+      models.map((m) => h('td', { class: 'num' }, p.models[m] ? usd(p.models[m].cost) : '–')),
+      shareCell(p.cost, t.cost)))),
+    h('tfoot', {}, h('tr', {}, h('th', { scope: 'row' }, 'All projects'), h('td', { class: 'num' }, t.sessions),
+      d.byModel.map((m) => h('td', { class: 'num' }, usd(m.cost))), h('td', { class: 'num total' }, usd(t.cost)))));
+
+  const peak = Math.max(...d.byDay.map((x) => x.cost), 0.0001);
+  const days = h('div', { class: 'usage-days', role: 'img', 'aria-label': 'Cost per day' },
+    d.byDay.map((x) => h('div', { class: 'usage-day', title: `${x.day}: ${usd(x.cost)}, ${x.sessions} session${x.sessions === 1 ? '' : 's'}` },
+      h('span', { style: `height:${Math.max(2, Math.round((x.cost / peak) * 100))}%` }))));
+
+  const top = h('table', { class: 'billing-table' },
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Most expensive sessions'), h('th', { scope: 'col' }, 'Started'), num('Cost'))),
+    h('tbody', {}, d.topSessions.map((s) => h('tr', {},
+      h('th', { scope: 'row', title: s.sessionId }, s.project),
+      h('td', {}, new Date(s.startedAt).toLocaleString()),
+      h('td', { class: 'num' }, usd(s.cost))))));
+
+  root.replaceChildren(controls, tiles,
+    h('h3', { class: 'usage-h' }, 'By model'), h('div', { class: 'billing-scroll' }, byModel),
+    h('h3', { class: 'usage-h' }, 'By project'), h('div', { class: 'billing-scroll' }, byProject),
+    h('h3', { class: 'usage-h' }, `Cost per day (${d.byDay[0].day} to ${d.byDay.at(-1).day})`), days,
+    h('div', { class: 'billing-scroll' }, top),
+    h('p', { class: 'kb-path' },
+      `Read from the Claude Code transcripts on this machine, priced by Claude Code. A session counts on the day it started, and its sub-agents are included.${d.skipped ? ` ${d.skipped} transcript${d.skipped === 1 ? ' has' : 's have'} no cost data and ${d.skipped === 1 ? 'is' : 'are'} left out.` : ''}`));
+}
+
 // ── Board tabs ──────────────────────────────────────────────────────────────
 
-const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge', 'billing'];
+const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge', 'billing', 'claude-usage'];
 
 function showTab(name, focus = false) {
   for (const id of BOARD_TABS) {
@@ -786,6 +898,7 @@ function showTab(name, focus = false) {
     if (on && focus) tab.focus();
   }
   if (name === 'billing') loadBilling();
+  if (name === 'claude-usage') loadUsage();
   try { localStorage.setItem('board-tab', name); } catch { /* no storage */ }
 }
 

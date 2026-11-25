@@ -6,6 +6,7 @@ import { createPool } from '../application/pool/pool.ts';
 import { createAccess, loadToken } from '../infrastructure/access.ts';
 import { discoverRepos, projectsDirs } from '../infrastructure/projects.ts';
 import { BigQuerySource, billingConfigFromEnv } from '../integrations/billing/bigquery.ts';
+import { TranscriptUsageSource } from '../integrations/claude-usage/transcripts.ts';
 import { ClickUpSync, clickUpConfigFromEnv } from '../integrations/clickup.ts';
 import { watchNotifications } from '../integrations/notifications.ts';
 import { gmailChannel } from '../integrations/gmail/channel.ts';
@@ -17,6 +18,7 @@ import type { AppContext } from './http/context.ts';
 import { createEventHub, forwardPoolEvents } from './http/events.ts';
 import { dispatch, json } from './http/http.ts';
 import { billingRoutes } from './http/routes/billing.ts';
+import { claudeUsageRoutes } from './http/routes/claude-usage.ts';
 import { chatRoutes } from './http/routes/chat.ts';
 import { knowledgeRoutes } from './http/routes/knowledge.ts';
 import { projectRoutes } from './http/routes/projects.ts';
@@ -66,6 +68,7 @@ const ctx: AppContext = {
   gmail,
   clickUp,
   billing: billingConfig ? new BigQuerySource(billingConfig) : null,
+  claudeUsage: new TranscriptUsageSource(),
   projectDirs: PROJECT_DIRS,
   allProjects() {
     const registered = pool.store.projects();
@@ -82,6 +85,7 @@ const routes = [
   ...whatsappRoutes(ctx),
   ...gmailRoutes(ctx),
   ...billingRoutes(ctx),
+  ...claudeUsageRoutes(ctx),
   ...chatRoutes(ctx),
   ...taskRoutes(ctx),
   ...taskChatRoutes(ctx),

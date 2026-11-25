@@ -164,6 +164,17 @@ BILLING_TABLE=my-project.firebase_billing.gcp_billing_export_v1_XXXXXX_XXXXXX_XX
 | `BILLING_TABLE`    | The export table as `project.dataset.table`. Without it the tab says billing is not set up |
 | `BILLING_LOCATION` | Region of the export dataset (default `US`)                             |
 
+## Claude usage
+
+The **Claude usage** tab, next to Billing, shows what Claude Code consumed on this machine: total cost, tokens and cache hit rate, then the cost by model, by project (split by model), per day, and the most expensive sessions. Pick the last 7, 30 or 90 days, or all time.
+
+It needs no setup. It reads the session transcripts in `~/.claude/projects` and uses the cost Claude Code itself recorded for each model, so there is no price table to keep up to date. Notes:
+
+- A session counts on the day it started, and its sub-agents are included in its total.
+- All `agent-pool` worktrees are shown as one project, `agent-pool (worktrees)`.
+- Transcripts with no cost record (very old or empty sessions) are left out; the tab says how many.
+- It only sees this machine's transcripts, not usage from other devices or from the claude.ai apps.
+
 ## WhatsApp notifications
 
 The pool can send a WhatsApp message to your phone when a step is waiting for your approval and when a task is done or fails. It uses the **Meta WhatsApp Business Cloud API** (Graph API): one `POST /{version}/{phone-number-id}/messages` call with Node's built-in `fetch`, no extra dependency.
