@@ -21,10 +21,11 @@ export function taskRoutes({ pool, hub }: AppContext): Route[] {
     },
     {
       method: 'POST',
-      path: /^\/api\/tasks\/([^/]+)\/(cancel|resume|archive|unarchive)$/,
+      path: /^\/api\/tasks\/([^/]+)\/(cancel|resume|reprocess|archive|unarchive)$/,
       handle({ res, match }) {
         const id = decodeURIComponent(match![1]!);
         const action = match![2]!;
+        if (action === 'reprocess') return json(res, 200, { ok: true, assignedTo: pool.reprocessTask(id) });
         if (action === 'cancel') pool.cancelTask(id);
         else if (action === 'resume') pool.resumeTask(id);
         else pool.archiveTask(id, action === 'archive');

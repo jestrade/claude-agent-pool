@@ -299,6 +299,9 @@ function renderTask(task) {
         RESUMABLE.includes(task.status)
           ? h('button', { class: 'ghost small-btn', type: 'button', onclick: () => taskAction(task, 'resume') }, 'Resume')
           : null,
+        task.status === 'failed'
+          ? h('button', { class: 'ghost small-btn', type: 'button', title: 'Send it back to the right agent, using the failure comments', onclick: () => taskAction(task, 'reprocess') }, 'Reprocess')
+          : null,
         task.archivedAt
           ? h('button', { class: 'ghost small-btn', type: 'button', onclick: () => taskAction(task, 'unarchive') }, 'Restore')
           : task.status !== 'active'

@@ -462,3 +462,40 @@ test('the conversation with the Director can be cleared', () => {
   assert.deepEqual(pool.store.chat(), []);
   assert.equal(pool.store.addChat('user', 'again').text, 'again');
 });
+
+test('reprocess: a task rejected by the review goes back to the developer with the review comments', async () => {
+  let approve = false;
+  const prompts: string[] = [];
+  const pool = createPool({
+    root: ROOT,
+    dbFile: ':memory:',
+    run: async (step, task, ctx) => {
+      if (step.key === 'dev') prompts.push(step.feedback.at(-1) ?? '');
+      return step.key === 'review' ? ok(approve ? APPROVED : REJECTED('query() leaks the connection')) : answer(step.key);
+    },
+  });
+  const task = pool.createTask({ repo: '/tmp', prompt: 'x', inPlace: true });
+  assert.equal((await pool.scheduler.whenFinished(task.id)).status, 'failed');
+
+  approve = true;
+  assert.deepEqual(pool.reprocessTask(task.id), ['Developer']);
+  assert.equal((await pool.scheduler.whenFinished(task.id)).status, 'done');
+  assert.match(prompts.at(-1)!, /Feedback from Code Reviewer[\s\S]*leaks the connection/);
+});
+
+test('reprocess: the step that crashed is redone with its error, and only failed tasks can be reprocessed', async () => {
+  let specRuns = 0;
+  const pool = createPool({
+    root: ROOT,
+    dbFile: ':memory:',
+    run: async (step) => (step.key === 'spec' && ++specRuns <= 2 ? fail('model unavailable') : answer(step.key)),
+  });
+  const task = pool.createTask({ repo: '/tmp', prompt: 'x', inPlace: true });
+  assert.throws(() => pool.reprocessTask(task.id), /Only a failed task/);
+  assert.equal((await pool.scheduler.whenFinished(task.id)).status, 'failed');
+
+  const assigned = pool.reprocessTask(task.id);
+  assert.equal(assigned.length, 1);
+  assert.equal((await pool.scheduler.whenFinished(task.id)).status, 'done');
+  assert.match(pool.scheduler.steps.get(stepId(task.id, 'spec'))!.feedback[0]!, /model unavailable/);
+});

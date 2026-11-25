@@ -246,15 +246,61 @@ export function resumeTask(taskId: string, scheduler: Scheduler, maxRounds = 2):
   const task = scheduler.tasks.get(taskId);
   if (!task) throw new Error(`Unknown task: ${taskId}`);
   const reset = scheduler.reactivate(taskId);
-  const checks = checksOf(task, scheduler);
-  const rejected = checks.filter((c) => c.status === 'done' && c.verdict === 'rejected');
+  const rejected = rejectedChecks(task, scheduler);
   if (reset === 0 && rejected.length > 0) {
-    const dev = scheduler.steps.get(stepId(task.id, 'dev'))!;
-    task.roundsAllowed = Math.max(task.roundsAllowed ?? maxRounds, dev.round) + 1;
-    scheduler.rework(dev.id, checksFeedback(rejected), checks.map((c) => c.id));
+    sendBackToDev(task, rejected, scheduler, maxRounds);
     return;
   }
   scheduler.tick();
+}
+
+function rejectedChecks(task: Task, scheduler: Scheduler): Step[] {
+  return checksOf(task, scheduler).filter((c) => c.status === 'done' && c.verdict === 'rejected');
+}
+
+/** Redoes the development with the reports of the checks that rejected it, granting it one more round. */
+function sendBackToDev(task: Task, rejected: Step[], scheduler: Scheduler, maxRounds: number): Step {
+  const dev = scheduler.steps.get(stepId(task.id, 'dev'))!;
+  grantRound(task, dev, maxRounds);
+  scheduler.rework(dev.id, checksFeedback(rejected), checksOf(task, scheduler).map((c) => c.id));
+  return dev;
+}
+
+/** Makes sure the development has a rework round left, so a reprocess is not cut short by the cap. */
+function grantRound(task: Task, dev: Step, maxRounds: number): void {
+  task.roundsAllowed = Math.max(task.roundsAllowed ?? maxRounds, dev.round) + 1;
+}
+
+/**
+ * Reprocesses a failed task from the comments it left, and says who gets it
+ * back (returns those steps):
+ *  - the step that crashed goes back to itself, told what went wrong;
+ *  - when checks (review, tests, security) rejected the work, the Developer
+ *    gets it back with their reports, and the checks run again afterwards.
+ * Finished work is kept. Without a crashed step or a rejection there is nothing
+ * to learn from: the task is left as it was.
+ */
+export function reprocessTask(taskId: string, scheduler: Scheduler, maxRounds = 2): Step[] {
+  const task = scheduler.tasks.get(taskId);
+  if (!task) throw new Error(`Unknown task: ${taskId}`);
+  if (task.status !== 'failed') throw new Error('Only a failed task can be reprocessed');
+
+  // The task error names the step that failed; the others that show as failed were only stopped with it.
+  const crashed = scheduler.stepsOf(taskId)
+    .filter((s) => s.status === 'failed' && task.error?.startsWith(`${s.title} failed:`))
+    .map((step) => ({ step, comment: step.error ?? 'no details' }));
+  const rejected = rejectedChecks(task, scheduler);
+  if (crashed.length === 0 && rejected.length === 0) {
+    throw new Error('Nothing to reprocess: the task left no failed step or rejection comments. Try Resume.');
+  }
+
+  scheduler.reactivate(taskId); // clears the steps' errors: the comments were read above
+  if (crashed.length === 0) return [sendBackToDev(task, rejected, scheduler, maxRounds)];
+  for (const { step, comment } of crashed) {
+    if (step.key === 'dev') grantRound(task, step, maxRounds);
+    scheduler.rework(step.id, `The previous attempt failed: ${comment}`);
+  }
+  return crashed.map((c) => c.step);
 }
 
 /** The input for a step's agent: the task plus what earlier steps produced. */

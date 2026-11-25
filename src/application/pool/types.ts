@@ -60,6 +60,12 @@ export interface Pool {
   /** Resumes a cancelled, failed or interrupted task, keeping the finished work. */
   resumeTask(taskId: string): void;
   /**
+   * Sends a failed task back using the comments it left (the error of the step that
+   * crashed, or the reports of the checks that rejected it). Returns the titles of the
+   * agents it was assigned to.
+   */
+  reprocessTask(taskId: string): string[];
+  /**
    * Approves a step waiting for approval. For the integration step this is the
    * moment the branch is pushed and the pull request opened, or the dashboard
    * published as an artifact (that one is asynchronous).
