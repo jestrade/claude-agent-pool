@@ -5,11 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agent Pool</title>
   <link rel="stylesheet" href="/style.css">
+  <script src="/theme.js"></script>
 </head>
 <body>
   <header class="top">
     <h1>Agent Pool</h1>
     <div class="meters" id="meters"></div>
+    <button type="button" class="ghost small" id="theme-toggle">Theme: auto</button>
     <button type="button" class="ghost small" id="whatsapp-open" aria-label="WhatsApp notifications settings">WhatsApp</button>
     <button type="button" class="ghost small" id="gmail-open" aria-label="Gmail notifications settings">Gmail</button>
     <span class="conn" id="conn" title="Connection to the server"></span>
@@ -54,6 +56,7 @@
         <button type="button" class="main-tab" role="tab" id="tab-tasks" data-tab="tasks" aria-controls="panel-tasks">Tasks <span class="count" id="tasks-count"></span></button>
         <button type="button" class="main-tab" role="tab" id="tab-knowledge" data-tab="knowledge" aria-controls="panel-knowledge">Knowledge <span class="count" id="knowledge-count"></span></button>
         <button type="button" class="main-tab" role="tab" id="tab-billing" data-tab="billing" aria-controls="panel-billing">Billing</button>
+        <button type="button" class="main-tab" role="tab" id="tab-claude-usage" data-tab="claude-usage" aria-controls="panel-claude-usage">Claude usage</button>
       </nav>
       <div class="panel" id="panel-office" role="tabpanel" aria-labelledby="tab-office" hidden>
         <div class="tabs office-tabs" id="office-tabs" role="tablist" aria-label="Office rooms"></div>
@@ -72,6 +75,9 @@
       </div>
       <div class="panel" id="panel-billing" role="tabpanel" aria-labelledby="tab-billing" hidden>
         <div class="billing" id="billing"></div>
+      </div>
+      <div class="panel" id="panel-claude-usage" role="tabpanel" aria-labelledby="tab-claude-usage" hidden>
+        <div class="usage" id="claude-usage"></div>
       </div>
     </section>
   </main>

@@ -19,8 +19,13 @@
   --on-accent: #ffffff;
 }
 
+/* Theme: light by default; dark follows the OS unless the user picked a theme (data-theme on <html>, set by theme.js). */
+:root { color-scheme: light; }
+:root[data-theme="light"] { color-scheme: light; }
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg: #12151b;
     --panel: #1b2029;
     --line: #2c3340;
@@ -38,6 +43,26 @@
     --ok-text: #45c486;
     --on-accent: #12151b;
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #12151b;
+  --panel: #1b2029;
+  --line: #2c3340;
+  --text: #e7eaf0;
+  --muted: #97a1b3;
+  --accent: #6a9bff;
+  --running: #6a9bff;
+  --waiting: #f0b23d;
+  --queued: #8d97aa;
+  --approval: #b98bff;
+  --done: #45c486;
+  --failed: #ff6b62;
+  --chip: #262d39;
+  --user-bubble: #3a6fe0;
+  --ok-text: #45c486;
+  --on-accent: #12151b;
 }
 
 * { box-sizing: border-box; }
@@ -302,6 +327,18 @@ input:disabled { opacity: .6; cursor: not-allowed; }
 .billing-table .num { text-align: right; }
 .billing-table .total { font-weight: 600; }
 .billing-table tfoot th, .billing-table tfoot td { border-top: 2px solid var(--line); border-bottom: 0; }
+
+/* Claude usage */
+.usage-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.usage-tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.usage-tile-label { color: var(--muted); font-size: 12px; font-weight: 600; }
+.usage-tile-value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-h { font-size: 14px; margin: 16px 0 6px; }
+.usage-share { display: inline-block; width: 60px; height: 6px; margin-right: 8px; border-radius: 3px; background: var(--line); vertical-align: middle; overflow: hidden; }
+.usage-share > span { display: block; height: 100%; background: var(--accent, #4f8cff); }
+.usage-days { display: flex; align-items: flex-end; gap: 2px; height: 90px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.usage-day { flex: 1 1 0; min-width: 3px; height: 100%; display: flex; align-items: flex-end; }
+.usage-day > span { display: block; width: 100%; background: var(--accent, #4f8cff); border-radius: 2px 2px 0 0; }
 
 /* Knowledge base */
 .kb-project { margin: 6px 0 10px; }
