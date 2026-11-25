@@ -1,10 +1,11 @@
 import { tmpdir } from 'node:os';
 import type { ChatMessage } from '../infrastructure/db.ts';
 import type { Pool } from './pool/pool.ts';
-import { runClaude } from '../infrastructure/runner.ts';
 import type { Step } from '../domain/types.ts';
 
 export type DirectorAction =
+  /** Task scope only: the user's message is not about the task being discussed. */
+  | { type: 'off_topic' }
   | { type: 'create_task'; description: string; approve_spec?: boolean; kind?: 'dashboard' | 'advisory'; sources?: string[] }
   | { type: 'approve'; step: string }
   | { type: 'reject'; step: string; reason?: string }
@@ -34,6 +35,7 @@ export function parseDirectorReply(output: string): { text: string; action: Dire
   if (!m) return { text, action: null };
   try {
     const a = JSON.parse(m[1]!);
+    if (a?.type === 'off_topic') return { text, action: { type: 'off_topic' } };
     if (a?.type === 'create_task' && typeof a.description === 'string' && a.description.trim()) {
       const action: DirectorAction = { type: 'create_task', description: a.description.trim(), approve_spec: a.approve_spec === true };
       if (a.kind === 'dashboard' || a.kind === 'advisory') {
@@ -107,16 +109,62 @@ export function describeState(pool: Pool, activeProject: string | null): string 
   return lines.join('\n');
 }
 
-export async function askDirector(pool: Pool, history: ChatMessage[], activeProject: string | null): Promise<DirectorReply> {
+/** Longest report of a rejecting check that is passed on to the Director. */
+const MAX_REPORT_CHARS = 6000;
+
+/** What the Director knows about one failed task: why it failed, in the words of the agents that said so. */
+export function describeTask(pool: Pool, taskId: string): string {
+  const task = pool.scheduler.tasks.get(taskId);
+  if (!task) throw new Error(`Unknown task: ${taskId}`);
+  const profiles = pool.profiles();
+  const lines = [
+    `Task ${task.id}: ${task.title}`,
+    `Status: ${task.status}${task.error ? ` (${task.error})` : ''}`,
+    `Request: ${task.prompt}`,
+    '',
+    'Steps:',
+  ];
+  const steps = pool.scheduler.stepsOf(task.id);
+  for (const step of steps) {
+    let line = `- ${profiles[step.role]?.name ?? step.title} (${step.title}): ${STATUS_TEXT[step.status]}`;
+    if (step.verdict) line += step.verdict === 'approved' ? ' (approved)' : ' (rejected)';
+    if (step.round) line += `, round ${step.round}`;
+    if (step.error) line += `; error: ${step.error}`;
+    lines.push(line);
+  }
+  for (const step of steps.filter((s) => s.verdict === 'rejected')) {
+    lines.push('', `### Report from ${step.title}`, step.output.trim().slice(0, MAX_REPORT_CHARS));
+  }
+  return lines.join('\n');
+}
+
+/** How the Director behaves in the conversation about one failed task. */
+const TASK_RULES =
+  'You are talking with the user about ONE failed task, described below. Help them decide what to do next: ' +
+  'explain why it failed, using the failure comments, and weigh the options (Reprocess sends it back to the agent ' +
+  'that should redo it, Resume repeats what did not finish, or change the request and create a new task). ' +
+  'You advise only: you cannot run anything from this conversation, so never include an action block, and tell ' +
+  'the user to press the Reprocess or Resume button when they decide. If the user\'s message is not about this task, ' +
+  'reply with only this block and no text: ```action\n{"type":"off_topic"}\n```';
+
+export async function askDirector(
+  pool: Pool,
+  history: ChatMessage[],
+  activeProject: string | null,
+  taskId?: string,
+): Promise<DirectorReply> {
   const role = pool.roles.get('director');
   if (!role) throw new Error('The director role is missing');
   const conversation = history
     .slice(-12)
     .map((m) => `${m.from === 'user' ? 'User' : 'Director'}: ${m.text}`)
     .join('\n');
-  const prompt = `## Team state\n\n${describeState(pool, activeProject)}\n\n## Conversation\n\n${conversation}\n\nReply to the user's last message.`;
+  const context = taskId
+    ? `## Instructions for this conversation\n\n${TASK_RULES}\n\n## The failed task\n\n${describeTask(pool, taskId)}`
+    : `## Team state\n\n${describeState(pool, activeProject)}`;
+  const prompt = `${context}\n\n## Conversation\n\n${conversation}\n\nReply to the user's last message.`;
 
-  const result = await runClaude({
+  const result = await pool.agent({
     cwd: tmpdir(),
     prompt,
     role,

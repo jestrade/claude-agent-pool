@@ -20,6 +20,7 @@ import { knowledgeRoutes } from './http/routes/knowledge.ts';
 import { projectRoutes } from './http/routes/projects.ts';
 import { stateRoutes } from './http/routes/state.ts';
 import { staticRoutes } from './http/routes/static.ts';
+import { taskChatRoutes } from './http/routes/task-chat.ts';
 import { taskRoutes } from './http/routes/tasks.ts';
 import { gmailRoutes } from './http/routes/gmail.ts';
 import { whatsappRoutes } from './http/routes/whatsapp.ts';
@@ -77,6 +78,7 @@ const routes = [
   ...gmailRoutes(ctx),
   ...chatRoutes(ctx),
   ...taskRoutes(ctx),
+  ...taskChatRoutes(ctx),
 ];
 
 // ── HTTP ────────────────────────────────────────────────────────────────────

@@ -62,6 +62,7 @@ export function createPool(opts: PoolOptions): Pool {
     events,
     limits: null,
     maxConcurrency,
+    agent,
     scheduler: undefined as unknown as Scheduler,
 
     profiles: () => profilesOf(roles, store),

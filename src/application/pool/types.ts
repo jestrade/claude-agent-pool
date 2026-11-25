@@ -51,6 +51,8 @@ export interface Pool {
   events: EventEmitter;
   limits: PlanLimits | null;
   maxConcurrency: number;
+  /** Launches an agent: the Claude Code runner, or the one replaced for tests. */
+  agent: AgentFn;
   /** The knowledge base: approved advisory documents, by project. */
   knowledgeDir: string;
   createTask(input: NewTask): Task;

@@ -33,6 +33,13 @@ export function triage(steps: Record<string, unknown> = {}, priority = 2): strin
 export const APPROVED = 'all good\nVERDICT: APPROVED';
 export const REJECTED = (why: string) => `${why}\nVERDICT: REJECTED`;
 
+/** What a step answers in a flow test: a triage, approving checks, or just its own key. */
+export const answer = (key: string): StepResult => {
+  if (key === 'triage') return ok(triage({ tech_design: { needed: false } }));
+  if (key === 'tests' || key === 'review' || key === 'security') return ok(APPROVED);
+  return ok(key);
+};
+
 export function makeTask(id: string, priority = 3, branch: string | null = null): Task {
   return {
     id, title: id, prompt: `task ${id}`, repo: '/repo', workdir: '/repo', branch, baseBranch: branch ? 'main' : null,
