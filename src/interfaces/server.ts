@@ -5,6 +5,7 @@ import { createDirectorChat } from '../application/director-chat.ts';
 import { createPool } from '../application/pool/pool.ts';
 import { createAccess, loadToken } from '../infrastructure/access.ts';
 import { discoverRepos, projectsDirs } from '../infrastructure/projects.ts';
+import { BigQuerySource, billingConfigFromEnv } from '../integrations/billing/bigquery.ts';
 import { ClickUpSync, clickUpConfigFromEnv } from '../integrations/clickup.ts';
 import { watchNotifications } from '../integrations/notifications.ts';
 import { gmailChannel } from '../integrations/gmail/channel.ts';
@@ -15,6 +16,7 @@ import { WhatsAppSettings } from '../integrations/whatsapp/settings.ts';
 import type { AppContext } from './http/context.ts';
 import { createEventHub, forwardPoolEvents } from './http/events.ts';
 import { dispatch, json } from './http/http.ts';
+import { billingRoutes } from './http/routes/billing.ts';
 import { chatRoutes } from './http/routes/chat.ts';
 import { knowledgeRoutes } from './http/routes/knowledge.ts';
 import { projectRoutes } from './http/routes/projects.ts';
@@ -54,6 +56,8 @@ watchNotifications({
 const clickUpConfig = clickUpConfigFromEnv();
 const clickUp = clickUpConfig ? new ClickUpSync(clickUpConfig, pool) : null;
 
+const billingConfig = billingConfigFromEnv();
+
 const ctx: AppContext = {
   pool,
   hub,
@@ -61,6 +65,7 @@ const ctx: AppContext = {
   whatsapp,
   gmail,
   clickUp,
+  billing: billingConfig ? new BigQuerySource(billingConfig) : null,
   projectDirs: PROJECT_DIRS,
   allProjects() {
     const registered = pool.store.projects();
@@ -76,6 +81,7 @@ const routes = [
   ...projectRoutes(ctx),
   ...whatsappRoutes(ctx),
   ...gmailRoutes(ctx),
+  ...billingRoutes(ctx),
   ...chatRoutes(ctx),
   ...taskRoutes(ctx),
   ...taskChatRoutes(ctx),
