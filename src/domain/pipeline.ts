@@ -239,6 +239,22 @@ export function makeStepHook(opts: PipelineOptions = {}) {
 }
 
 /**
+ * Replaces the specification of a failed task. The steps that run from now on
+ * (the development after a Reprocess or Resume) read the new text; what was
+ * derived from the old one (research, technical design) is not redone.
+ */
+export function updateSpec(taskId: string, scheduler: Scheduler, spec: string): void {
+  const task = scheduler.tasks.get(taskId);
+  if (!task) throw new Error(`Unknown task: ${taskId}`);
+  if (task.status !== 'failed') throw new Error('Only the specification of a failed task can be changed');
+  const step = scheduler.steps.get(stepId(taskId, 'spec'));
+  if (!step || step.status !== 'done') throw new Error('The task has no finished specification to change');
+  const text = spec.trim();
+  if (!text) throw new Error('The new specification is empty');
+  scheduler.amendOutput(step.id, text);
+}
+
+/**
  * Resumes a cancelled, failed or interrupted task. If it failed because the
  * rework rounds ran out, the development is granted one more round.
  */

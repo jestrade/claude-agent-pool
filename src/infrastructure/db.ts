@@ -9,6 +9,8 @@ export interface ChatMessage {
   ts: number;
   from: 'user' | 'director';
   text: string;
+  /** The task whose thread this message belongs to; absent in the global chat. */
+  taskId?: string;
 }
 
 /** How an agent is presented on the board. It does not change its instructions. */
@@ -24,9 +26,11 @@ export interface Store {
   attach(scheduler: Scheduler): void;
   /** Loads the task history. Tasks left halfway are marked as interrupted. */
   restore(scheduler: Scheduler): void;
-  addChat(from: ChatMessage['from'], text: string): ChatMessage;
-  chat(limit?: number): ChatMessage[];
-  /** Deletes the whole conversation with the Director. */
+  addChat(from: ChatMessage['from'], text: string, taskId?: string): ChatMessage;
+  /** The latest messages of the global chat, or of one task's thread when `taskId` is given. */
+  chat(limit?: number, taskId?: string): ChatMessage[];
+  removeChat(id: number): void;
+  /** Deletes the global conversation with the Director; the task threads stay. */
   clearChat(): void;
   addProject(path: string): void;
   projects(): string[];
@@ -63,6 +67,10 @@ export function openStore(file: string): Store {
     );
     CREATE TABLE IF NOT EXISTS clickup_links (clickup_id TEXT PRIMARY KEY, task_id TEXT NOT NULL);
   `);
+  // Databases created before the task threads have no task_id column.
+  if (!db.prepare('PRAGMA table_info(chat)').all().some((c) => c.name === 'task_id')) {
+    db.exec('ALTER TABLE chat ADD COLUMN task_id TEXT');
+  }
 
   const saveTask = db.prepare('INSERT OR REPLACE INTO tasks (id, status, data) VALUES (?, ?, ?)');
   const saveStep = db.prepare('INSERT OR REPLACE INTO steps (id, task_id, status, data) VALUES (?, ?, ?, ?)');
@@ -125,21 +133,30 @@ export function openStore(file: string): Store {
       }
     },
 
-    addChat(from, text) {
+    addChat(from, text, taskId) {
       const ts = Date.now();
-      const { lastInsertRowid } = db.prepare('INSERT INTO chat (ts, sender, text) VALUES (?, ?, ?)').run(ts, from, text);
-      return { id: Number(lastInsertRowid), ts, from, text };
+      const { lastInsertRowid } = db
+        .prepare('INSERT INTO chat (ts, sender, text, task_id) VALUES (?, ?, ?, ?)')
+        .run(ts, from, text, taskId ?? null);
+      return { id: Number(lastInsertRowid), ts, from, text, ...(taskId ? { taskId } : {}) };
     },
 
-    chat(limit = 200) {
-      const rows = db.prepare('SELECT id, ts, sender, text FROM chat ORDER BY id DESC LIMIT ?').all(limit);
+    chat(limit = 200, taskId) {
+      const rows = taskId
+        ? db.prepare('SELECT id, ts, sender, text, task_id FROM chat WHERE task_id = ? ORDER BY id DESC LIMIT ?').all(taskId, limit)
+        : db.prepare('SELECT id, ts, sender, text, task_id FROM chat WHERE task_id IS NULL ORDER BY id DESC LIMIT ?').all(limit);
       return rows.reverse().map((r) => ({
         id: Number(r.id), ts: Number(r.ts), from: String(r.sender) as ChatMessage['from'], text: String(r.text),
+        ...(r.task_id ? { taskId: String(r.task_id) } : {}),
       }));
     },
 
+    removeChat(id) {
+      db.prepare('DELETE FROM chat WHERE id = ?').run(id);
+    },
+
     clearChat() {
-      db.prepare('DELETE FROM chat').run();
+      db.prepare('DELETE FROM chat WHERE task_id IS NULL').run();
     },
 
     addProject(path) {

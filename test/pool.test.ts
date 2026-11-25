@@ -10,13 +10,7 @@ import { createPool } from '../src/application/pool/pool.ts';
 import type { RunClaudeOptions } from '../src/infrastructure/runner.ts';
 import type { StepResult } from '../src/domain/types.ts';
 import { publishBranch } from '../src/infrastructure/workspace.ts';
-import { APPROVED, fail, ok, REJECTED, ROOT, sleep, tempRepo, triage } from './helpers.ts';
-
-const answer = (key: string): StepResult => {
-  if (key === 'triage') return ok(triage({ tech_design: { needed: false } }));
-  if (key === 'tests' || key === 'review' || key === 'security') return ok(APPROVED);
-  return ok(key);
-};
+import { answer, APPROVED, fail, ok, REJECTED, ROOT, sleep, tempRepo, triage } from './helpers.ts';
 
 test('parseParts accepts 2 to 4 parts with different files and rejects the rest', () => {
   const block = (v: unknown) => 'design\n```parts\n' + JSON.stringify(v) + '\n```';

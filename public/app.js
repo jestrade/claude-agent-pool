@@ -8,6 +8,8 @@ const state = {
   roles: [],
   profiles: {},
   chat: [],
+  /** Conversations with the Director about failed tasks, by task id (see threadOf). */
+  taskChats: new Map(),
   projects: [],
   limits: null,
   maxConcurrency: 0,
@@ -17,6 +19,7 @@ const state = {
   gmail: null,
 };
 let openStepId = null;
+let openChatTaskId = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -302,6 +305,9 @@ function renderTask(task) {
         task.status === 'failed'
           ? h('button', { class: 'ghost small-btn', type: 'button', title: 'Send it back to the right agent, using the failure comments', onclick: () => taskAction(task, 'reprocess') }, 'Reprocess')
           : null,
+        task.status === 'failed'
+          ? h('button', { class: 'ghost small-btn', type: 'button', title: 'Decide what to do next by talking it through with the Director', onclick: () => openTaskChat(task.id) }, 'Talk to Director')
+          : null,
         task.archivedAt
           ? h('button', { class: 'ghost small-btn', type: 'button', onclick: () => taskAction(task, 'unarchive') }, 'Restore')
           : task.status !== 'active'
@@ -437,6 +443,86 @@ function renderDetail() {
           publishing ? (task.kind === 'dashboard' ? 'Publish artifact' : task.kind === 'advisory' ? 'Approve and save document' : 'Push and open pull request') : 'Approve'))));
   }
   $('detail-body').replaceChildren(...body.filter(Boolean));
+}
+
+// ── Talking to the Director about a failed task ─────────────────────────────
+
+/** A task's conversation: what was said and the lines shown only here, in order, plus whether the Director is answering. */
+function threadOf(taskId) {
+  if (!state.taskChats.has(taskId)) state.taskChats.set(taskId, { items: [], busy: false });
+  return state.taskChats.get(taskId);
+}
+
+async function openTaskChat(taskId) {
+  openChatTaskId = taskId;
+  try {
+    const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/chat`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    threadOf(taskId).items = data.messages.map((message) => ({ message }));
+  } catch (err) {
+    alert(err.message);
+    return;
+  }
+  renderTaskChat();
+  if (!$('task-chat-dialog').open) $('task-chat-dialog').showModal();
+}
+
+function renderTaskChat() {
+  const task = state.tasks.get(openChatTaskId);
+  if (!task) return;
+  const thread = threadOf(task.id);
+  const canTalk = task.status === 'failed';
+  const bubble = ({ message, note }) => note
+    ? h('div', { class: 'msg note' }, note)
+    : message.from === 'director'
+      ? h('div', { class: 'msg-row' }, avatar(profileOf('director').avatar, 20), h('div', { class: 'msg director' }, message.text))
+      : h('div', { class: 'msg user' }, message.text);
+  const decide = async (action) => {
+    try {
+      await post(`/api/tasks/${encodeURIComponent(task.id)}/${action}`, {});
+      $('task-chat-dialog').close();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+  const input = h('textarea', { rows: 2, placeholder: 'Ask the Director about this failure', disabled: !canTalk });
+  const send = async () => {
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    try {
+      await post(`/api/tasks/${encodeURIComponent(task.id)}/chat`, { text });
+    } catch (err) {
+      input.value = text;
+      alert(err.message);
+    }
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+  });
+  const box = h('div', { class: 'task-thread' },
+    thread.items.length ? thread.items.map(bubble) : h('div', { class: 'empty' }, 'Ask why it failed or what to do next. The Director can rewrite the specification once you agree; you decide how to continue with the buttons below.'));
+  $('task-chat-body').replaceChildren(
+    h('div', { class: 'detail-head' },
+      h('h3', {}, `Director · ${task.title}`),
+      h('button', { class: 'ghost', type: 'button', onclick: () => $('task-chat-dialog').close() }, 'Close')),
+    task.error ? h('div', { class: 'task-error' }, task.error) : null,
+    box,
+    thread.busy ? h('div', { class: 'detail-meta' }, 'The Director is answering…') : null,
+    canTalk ? null : h('div', { class: 'detail-meta' }, 'This task is no longer failed, so the conversation is closed.'),
+    h('div', { class: 'task-chat-form' }, input,
+      h('button', { type: 'button', disabled: !canTalk, onclick: send }, 'Send')),
+    h('div', { class: 'task-chat-actions' },
+      h('button', { class: 'ghost', type: 'button', disabled: !canTalk, title: 'Send it back to the right agent, using the failure comments', onclick: () => decide('reprocess') }, 'Reprocess'),
+      h('button', { class: 'ghost', type: 'button', disabled: !canTalk, onclick: () => decide('resume') }, 'Resume')));
+  box.scrollTop = box.scrollHeight;
+}
+
+/** Applies a live change to a task's conversation and redraws it if it is the one open. */
+function changeThread(taskId, change) {
+  change(threadOf(taskId));
+  if (openChatTaskId === taskId && $('task-chat-dialog').open) renderTaskChat();
 }
 
 $('detail').addEventListener('close', () => { openStepId = null; });
@@ -1368,11 +1454,21 @@ function connect() {
       state.tasks.set(ev.task.id, ev.task);
       announceTask(ev.task, before);
       renderBoard();
+      if (openChatTaskId === ev.task.id && $('task-chat-dialog').open) renderTaskChat();
       if (ev.task.knowledgeEntry && !knowledge.some((p) => p.entries.some((e) => ev.task.knowledgeEntry.endsWith(`/${e.file}`)))) loadKnowledge();
     } else if (ev.type === 'activity') {
       const step = state.steps.get(ev.stepId);
       if (step) step.lastActivity = ev.text;
       renderAgents();
+    } else if (ev.type === 'chat' && ev.message.taskId) {
+      // A task conversation: it never touches the global chat, and is not read aloud.
+      changeThread(ev.message.taskId, (thread) => {
+        if (!thread.items.some((i) => i.message?.id === ev.message.id)) thread.items.push({ message: ev.message });
+      });
+    } else if (ev.type === 'chat-removed') {
+      changeThread(ev.taskId, (thread) => { thread.items = thread.items.filter((i) => i.message?.id !== ev.id); });
+    } else if (ev.type === 'task-chat-note') {
+      changeThread(ev.taskId, (thread) => thread.items.push({ note: ev.text }));
     } else if (ev.type === 'chat') {
       if (!state.chat.some((m) => m.id === ev.message.id)) {
         state.chat.push(ev.message);
@@ -1382,6 +1478,8 @@ function connect() {
     } else if (ev.type === 'chat-cleared') {
       state.chat = [];
       renderChat();
+    } else if (ev.type === 'director' && ev.taskId) {
+      changeThread(ev.taskId, (thread) => { thread.busy = ev.busy; });
     } else if (ev.type === 'director') {
       state.directorBusy = ev.busy;
       updateOffice();

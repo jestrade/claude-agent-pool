@@ -1,10 +1,13 @@
 import { tmpdir } from 'node:os';
 import type { ChatMessage } from '../infrastructure/db.ts';
 import type { Pool } from './pool/pool.ts';
-import { runClaude } from '../infrastructure/runner.ts';
 import type { Step } from '../domain/types.ts';
 
 export type DirectorAction =
+  /** Task scope only: the user's message is not about the task being discussed. */
+  | { type: 'off_topic' }
+  /** Task scope only: the complete new specification, after the user agreed to the change. */
+  | { type: 'update_spec'; spec: string }
   | { type: 'create_task'; description: string; approve_spec?: boolean; kind?: 'dashboard' | 'advisory'; sources?: string[] }
   | { type: 'approve'; step: string }
   | { type: 'reject'; step: string; reason?: string }
@@ -29,11 +32,15 @@ const STATUS_TEXT: Record<Step['status'], string> = {
 
 /** Separates the text for the user from the ```action block with the order for the system. */
 export function parseDirectorReply(output: string): { text: string; action: DirectorAction | null } {
-  const m = /```action\s*([\s\S]*?)```/.exec(output);
-  const text = output.replace(/```action[\s\S]*?```/g, '').trim();
-  if (!m) return { text, action: null };
+  // A rewritten specification travels in its own tag: it is markdown and may hold code fences.
+  const spec = /<updated_spec>([\s\S]*?)<\/updated_spec>/.exec(output)?.[1]?.trim();
+  const visible = output.replace(/<updated_spec>[\s\S]*?<\/updated_spec>/g, '');
+  const m = /```action\s*([\s\S]*?)```/.exec(visible);
+  const text = visible.replace(/```action[\s\S]*?```/g, '').trim();
+  if (!m) return { text, action: spec ? { type: 'update_spec', spec } : null };
   try {
     const a = JSON.parse(m[1]!);
+    if (a?.type === 'off_topic') return { text, action: { type: 'off_topic' } };
     if (a?.type === 'create_task' && typeof a.description === 'string' && a.description.trim()) {
       const action: DirectorAction = { type: 'create_task', description: a.description.trim(), approve_spec: a.approve_spec === true };
       if (a.kind === 'dashboard' || a.kind === 'advisory') {
@@ -107,16 +114,74 @@ export function describeState(pool: Pool, activeProject: string | null): string 
   return lines.join('\n');
 }
 
-export async function askDirector(pool: Pool, history: ChatMessage[], activeProject: string | null): Promise<DirectorReply> {
+/** Longest report of a rejecting check that is passed on to the Director. */
+const MAX_REPORT_CHARS = 6000;
+/** Longest specification passed on to the Director, who may rewrite it whole. */
+const MAX_SPEC_CHARS = 20000;
+
+/** What the Director knows about one failed task: why it failed, in the words of the agents that said so. */
+export function describeTask(pool: Pool, taskId: string): string {
+  const task = pool.scheduler.tasks.get(taskId);
+  if (!task) throw new Error(`Unknown task: ${taskId}`);
+  const profiles = pool.profiles();
+  const lines = [
+    `Task ${task.id}: ${task.title}`,
+    `Status: ${task.status}${task.error ? ` (${task.error})` : ''}`,
+    `Request: ${task.prompt}`,
+    '',
+    'Steps:',
+  ];
+  const steps = pool.scheduler.stepsOf(task.id);
+  for (const step of steps) {
+    let line = `- ${profiles[step.role]?.name ?? step.title} (${step.title}): ${STATUS_TEXT[step.status]}`;
+    if (step.verdict) line += step.verdict === 'approved' ? ' (approved)' : ' (rejected)';
+    if (step.round) line += `, round ${step.round}`;
+    if (step.error) line += `; error: ${step.error}`;
+    lines.push(line);
+  }
+  const spec = steps.find((s) => s.key === 'spec');
+  if (spec?.status === 'done' && spec.output.trim()) {
+    lines.push('', '### Current specification', spec.output.trim().slice(0, MAX_SPEC_CHARS));
+  }
+  for (const step of steps.filter((s) => s.verdict === 'rejected')) {
+    lines.push('', `### Report from ${step.title}`, step.output.trim().slice(0, MAX_REPORT_CHARS));
+  }
+  return lines.join('\n');
+}
+
+/** How the Director behaves in the conversation about one failed task. */
+const TASK_RULES =
+  'You are talking with the user about ONE failed task, described below. Help them decide what to do next: ' +
+  'explain why it failed, using the failure comments, and weigh the options (Reprocess sends it back to the agent ' +
+  'that should redo it, Resume repeats what did not finish, or change the request and create a new task). ' +
+  'You cannot run anything from this conversation: never include an action block, and tell the user to press the ' +
+  'Reprocess or Resume button once they decide. The one change you can make is to the task\'s specification. If the ' +
+  'user\'s reasoning shows the specification is wrong or incomplete, say what you would change and wait until they ' +
+  'agree. Only then write the COMPLETE new specification (not a diff, keeping what stays the same) between ' +
+  '<updated_spec> and </updated_spec>, after a short sentence saying what changed. Do not do it on a guess. ' +
+  'The development and the checks that run next read the new specification; the research and technical design ' +
+  'already produced are not redone, so say so if the change is large. ' +
+  'If the user\'s message is not about this task, reply with only this block and no text: ' +
+  '```action\n{"type":"off_topic"}\n```';
+
+export async function askDirector(
+  pool: Pool,
+  history: ChatMessage[],
+  activeProject: string | null,
+  taskId?: string,
+): Promise<DirectorReply> {
   const role = pool.roles.get('director');
   if (!role) throw new Error('The director role is missing');
   const conversation = history
     .slice(-12)
     .map((m) => `${m.from === 'user' ? 'User' : 'Director'}: ${m.text}`)
     .join('\n');
-  const prompt = `## Team state\n\n${describeState(pool, activeProject)}\n\n## Conversation\n\n${conversation}\n\nReply to the user's last message.`;
+  const context = taskId
+    ? `## Instructions for this conversation\n\n${TASK_RULES}\n\n## The failed task\n\n${describeTask(pool, taskId)}`
+    : `## Team state\n\n${describeState(pool, activeProject)}`;
+  const prompt = `${context}\n\n## Conversation\n\n${conversation}\n\nReply to the user's last message.`;
 
-  const result = await runClaude({
+  const result = await pool.agent({
     cwd: tmpdir(),
     prompt,
     role,

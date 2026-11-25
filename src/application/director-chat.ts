@@ -7,13 +7,24 @@ export const DEFAULT_REJECTION = 'The user asked for it to be redone.';
 /** What the chat tells whoever is listening (the board, over live events). */
 export type ChatEvent =
   | { type: 'chat'; message: ChatMessage }
-  | { type: 'director'; busy: boolean };
+  | { type: 'director'; busy: boolean; taskId?: string }
+  /** A task conversation message that was not about the task: it is deleted. */
+  | { type: 'chat-removed'; id: number; taskId: string }
+  /** A line shown in a task conversation only; it is not kept. */
+  | { type: 'task-chat-note'; taskId: string; text: string };
+
+/** What the user is told when a message in a task conversation is not about the task. */
+export const taskChatNote = (title: string) =>
+  `We're talking about the failed task "${title}". Ask me about it, or close this window.`;
 
 export interface DirectorChat {
-  /** True while the Director is answering. */
+  /** True while the Director is answering the global chat (task conversations do not count). */
   readonly busy: boolean;
-  /** Handles a user message. Messages are processed one at a time, in order. */
-  send(text: string, activeProject: string | null): void;
+  /**
+   * Handles a user message. Messages are processed one at a time, in order. With a
+   * `taskId` the message belongs to that task's conversation, where the Director advises and can rewrite the specification.
+   */
+  send(text: string, activeProject: string | null, taskId?: string): void;
 }
 
 export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => void): DirectorChat {
@@ -21,8 +32,34 @@ export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => vo
   let busy = false;
   let queue: Promise<void> = Promise.resolve();
 
-  function say(from: ChatMessage['from'], text: string): void {
-    publish({ type: 'chat', message: store.addChat(from, text) });
+  function say(from: ChatMessage['from'], text: string, taskId?: string): ChatMessage {
+    const message = store.addChat(from, text, taskId);
+    publish({ type: 'chat', message });
+    return message;
+  }
+
+  /** The Director's answer in a task conversation: advice only, so any action is ignored. */
+  function answerAboutTask(taskId: string, userMessage: ChatMessage, reply: Awaited<ReturnType<typeof askDirector>>): void {
+    if (reply.action?.type === 'off_topic') {
+      store.removeChat(userMessage.id);
+      publish({ type: 'chat-removed', id: userMessage.id, taskId });
+      const title = pool.scheduler.tasks.get(taskId)?.title ?? taskId;
+      publish({ type: 'task-chat-note', taskId, text: taskChatNote(title) });
+      return;
+    }
+    if (reply.action?.type === 'update_spec') {
+      let note: string;
+      try {
+        pool.updateSpec(taskId, reply.action.spec);
+        note = 'I updated the specification. Press Reprocess or Resume to continue with it.';
+      } catch (err) {
+        note = `I could not update the specification: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      say('director', [reply.text, note].filter(Boolean).join('\n\n'), taskId);
+      return;
+    }
+    // Any other action is ignored: the rest of the decision is the user's, with the buttons.
+    say('director', reply.text || 'I have nothing to add.', taskId);
   }
 
   async function perform(action: DirectorAction, activeProject: string | null): Promise<string | null> {
@@ -57,6 +94,9 @@ export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => vo
       case 'reject':
         pool.rejectStep(action.step, action.reason ?? DEFAULT_REJECTION);
         return null;
+      case 'off_topic': // only meaningful in a task conversation
+      case 'update_spec':
+        return null;
     }
   }
 
@@ -65,13 +105,15 @@ export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => vo
       return busy;
     },
 
-    send(text, activeProject) {
-      say('user', text);
+    send(text, activeProject, taskId) {
+      const userMessage = say('user', text, taskId);
+      const scope = taskId ? { taskId } : {};
       queue = queue.then(async () => {
-        busy = true;
-        publish({ type: 'director', busy: true });
+        if (!taskId) busy = true;
+        publish({ type: 'director', busy: true, ...scope });
         try {
-          const reply = await askDirector(pool, store.chat(12), activeProject);
+          const reply = await askDirector(pool, store.chat(12, taskId), activeProject, taskId);
+          if (taskId) return answerAboutTask(taskId, userMessage, reply);
           let note: string | null = null;
           if (reply.action) {
             try {
@@ -82,10 +124,10 @@ export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => vo
           }
           say('director', [reply.text, note].filter(Boolean).join('\n\n') || 'Done.');
         } catch (err) {
-          say('director', `I could not reply: ${err instanceof Error ? err.message : String(err)}`);
+          say('director', `I could not reply: ${err instanceof Error ? err.message : String(err)}`, taskId);
         } finally {
-          busy = false;
-          publish({ type: 'director', busy: false });
+          if (!taskId) busy = false;
+          publish({ type: 'director', busy: false, ...scope });
         }
       });
     },
