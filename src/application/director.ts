@@ -6,6 +6,8 @@ import type { Step } from '../domain/types.ts';
 export type DirectorAction =
   /** Task scope only: the user's message is not about the task being discussed. */
   | { type: 'off_topic' }
+  /** Task scope only: the complete new specification, after the user agreed to the change. */
+  | { type: 'update_spec'; spec: string }
   | { type: 'create_task'; description: string; approve_spec?: boolean; kind?: 'dashboard' | 'advisory'; sources?: string[] }
   | { type: 'approve'; step: string }
   | { type: 'reject'; step: string; reason?: string }
@@ -30,9 +32,12 @@ const STATUS_TEXT: Record<Step['status'], string> = {
 
 /** Separates the text for the user from the ```action block with the order for the system. */
 export function parseDirectorReply(output: string): { text: string; action: DirectorAction | null } {
-  const m = /```action\s*([\s\S]*?)```/.exec(output);
-  const text = output.replace(/```action[\s\S]*?```/g, '').trim();
-  if (!m) return { text, action: null };
+  // A rewritten specification travels in its own tag: it is markdown and may hold code fences.
+  const spec = /<updated_spec>([\s\S]*?)<\/updated_spec>/.exec(output)?.[1]?.trim();
+  const visible = output.replace(/<updated_spec>[\s\S]*?<\/updated_spec>/g, '');
+  const m = /```action\s*([\s\S]*?)```/.exec(visible);
+  const text = visible.replace(/```action[\s\S]*?```/g, '').trim();
+  if (!m) return { text, action: spec ? { type: 'update_spec', spec } : null };
   try {
     const a = JSON.parse(m[1]!);
     if (a?.type === 'off_topic') return { text, action: { type: 'off_topic' } };
@@ -111,6 +116,8 @@ export function describeState(pool: Pool, activeProject: string | null): string 
 
 /** Longest report of a rejecting check that is passed on to the Director. */
 const MAX_REPORT_CHARS = 6000;
+/** Longest specification passed on to the Director, who may rewrite it whole. */
+const MAX_SPEC_CHARS = 20000;
 
 /** What the Director knows about one failed task: why it failed, in the words of the agents that said so. */
 export function describeTask(pool: Pool, taskId: string): string {
@@ -132,6 +139,10 @@ export function describeTask(pool: Pool, taskId: string): string {
     if (step.error) line += `; error: ${step.error}`;
     lines.push(line);
   }
+  const spec = steps.find((s) => s.key === 'spec');
+  if (spec?.status === 'done' && spec.output.trim()) {
+    lines.push('', '### Current specification', spec.output.trim().slice(0, MAX_SPEC_CHARS));
+  }
   for (const step of steps.filter((s) => s.verdict === 'rejected')) {
     lines.push('', `### Report from ${step.title}`, step.output.trim().slice(0, MAX_REPORT_CHARS));
   }
@@ -143,9 +154,15 @@ const TASK_RULES =
   'You are talking with the user about ONE failed task, described below. Help them decide what to do next: ' +
   'explain why it failed, using the failure comments, and weigh the options (Reprocess sends it back to the agent ' +
   'that should redo it, Resume repeats what did not finish, or change the request and create a new task). ' +
-  'You advise only: you cannot run anything from this conversation, so never include an action block, and tell ' +
-  'the user to press the Reprocess or Resume button when they decide. If the user\'s message is not about this task, ' +
-  'reply with only this block and no text: ```action\n{"type":"off_topic"}\n```';
+  'You cannot run anything from this conversation: never include an action block, and tell the user to press the ' +
+  'Reprocess or Resume button once they decide. The one change you can make is to the task\'s specification. If the ' +
+  'user\'s reasoning shows the specification is wrong or incomplete, say what you would change and wait until they ' +
+  'agree. Only then write the COMPLETE new specification (not a diff, keeping what stays the same) between ' +
+  '<updated_spec> and </updated_spec>, after a short sentence saying what changed. Do not do it on a guess. ' +
+  'The development and the checks that run next read the new specification; the research and technical design ' +
+  'already produced are not redone, so say so if the change is large. ' +
+  'If the user\'s message is not about this task, reply with only this block and no text: ' +
+  '```action\n{"type":"off_topic"}\n```';
 
 export async function askDirector(
   pool: Pool,

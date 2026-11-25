@@ -12,6 +12,7 @@ import type { AppContext } from '../src/interfaces/http/context.ts';
 import { taskChatRoutes } from '../src/interfaces/http/routes/task-chat.ts';
 import type { Route } from '../src/interfaces/http/http.ts';
 import { createDirectorChat, taskChatNote, type ChatEvent } from '../src/application/director-chat.ts';
+import { buildPrompt, stepId } from '../src/domain/pipeline.ts';
 import { answer, fail, ok, REJECTED, ROOT, sleep } from './helpers.ts';
 
 test('task threads are separate from each other and from the global chat', () => {
@@ -59,7 +60,10 @@ async function failedTask(agent: (o: RunClaudeOptions) => ReturnType<typeof ok> 
     root: ROOT,
     dbFile: ':memory:',
     agent: async (o) => agent(o),
-    run: async (step) => (step.key === 'review' ? ok(REJECTED('query() leaks the connection')) : answer(step.key)),
+    run: async (step) => {
+      if (step.key === 'spec') return ok('SPEC-V1: add a query helper');
+      return step.key === 'review' ? ok(REJECTED('query() leaks the connection')) : answer(step.key);
+    },
   });
   const task = pool.createTask({ repo: '/tmp', prompt: 'add a query helper', inPlace: true });
   assert.equal((await pool.scheduler.whenFinished(task.id)).status, 'failed');
@@ -92,7 +96,8 @@ test('askDirector in task scope sends the task and its thread, not the team stat
   const prompt = prompts.at(-1)!;
   assert.match(prompt, /query\(\) leaks the connection/);
   assert.match(prompt, /what went wrong\?/);
-  assert.match(prompt, /advise only/i);
+  assert.match(prompt, /<updated_spec>/);
+  assert.match(prompt, /never include an action block/);
   assert.doesNotMatch(prompt, /Registered projects:/);
 });
 
@@ -199,4 +204,48 @@ test('the task chat endpoints validate the task and the text before the Director
   assert.deepEqual(sent, [['hi', null, task.id]]);
   pool.store.addChat('user', 'earlier', task.id);
   assert.deepEqual((await call(routes, 'GET', `/api/tasks/${task.id}/chat`)).payload.messages.map((m: any) => m.text), ['earlier']);
+});
+
+test('parseDirectorReply reads a rewritten specification', () => {
+  const reply = parseDirectorReply('Here it is.\n<updated_spec>\n# New spec\n\nwith ```code``` inside\n</updated_spec>');
+  assert.equal(reply.text, 'Here it is.');
+  assert.deepEqual(reply.action, { type: 'update_spec', spec: '# New spec\n\nwith ```code``` inside' });
+  assert.equal(parseDirectorReply('x <updated_spec>  </updated_spec>').action, null, 'an empty specification is no action');
+});
+
+test('describeTask gives the Director the current specification to rewrite', async () => {
+  const { pool, task } = await failedTask(() => ok('x'));
+  assert.match(describeTask(pool, task.id), /Current specification[\s\S]*SPEC-V1: add a query helper/);
+});
+
+test('updateSpec replaces the specification that the later steps read, only on a failed task', async () => {
+  const { pool, task } = await failedTask(() => ok('x'));
+  pool.updateSpec(task.id, '  SPEC-V2: add a query helper that closes the connection  ');
+  const spec = pool.scheduler.steps.get(stepId(task.id, 'spec'))!;
+  assert.equal(spec.output, 'SPEC-V2: add a query helper that closes the connection');
+  const dev = pool.scheduler.steps.get(stepId(task.id, 'dev'))!;
+  assert.match(buildPrompt(dev, task, pool.scheduler), /SPEC-V2/);
+
+  assert.throws(() => pool.updateSpec(task.id, '   '), /empty/);
+  assert.throws(() => pool.updateSpec('nope', 'x'), /Unknown task/);
+  const running = pool.createTask({ repo: '/tmp', prompt: 'later', inPlace: true });
+  assert.throws(() => pool.updateSpec(running.id, 'x'), /failed task/);
+});
+
+test('after talking, the Director can rewrite the specification and tells the user to continue', async () => {
+  const t = await taskChat([() => ok('Agreed.\n<updated_spec>\nSPEC-V2: close the connection\n</updated_spec>')]);
+  t.chat.send('yes, change the spec as you said', null, t.task.id);
+  await t.settled();
+  assert.equal(t.pool.scheduler.steps.get(stepId(t.task.id, 'spec'))!.output, 'SPEC-V2: close the connection');
+  const last = t.pool.store.chat(12, t.task.id).at(-1)!;
+  assert.match(last.text, /Agreed\.[\s\S]*updated the specification[\s\S]*Reprocess or Resume/);
+  assert.equal(t.task.status, 'failed', 'the task is not restarted by the Director');
+});
+
+test('a specification that cannot be updated is reported in the thread', async () => {
+  const t = await taskChat([() => ok('<updated_spec>SPEC-V2</updated_spec>')]);
+  t.pool.scheduler.steps.get(stepId(t.task.id, 'spec'))!.status = 'skipped';
+  t.chat.send('change it', null, t.task.id);
+  await t.settled();
+  assert.match(t.pool.store.chat(12, t.task.id).at(-1)!.text, /could not update the specification/);
 });

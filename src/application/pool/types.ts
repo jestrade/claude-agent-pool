@@ -67,6 +67,8 @@ export interface Pool {
    * agents it was assigned to.
    */
   reprocessTask(taskId: string): string[];
+  /** Replaces the specification of a failed task; the steps that run afterwards read the new one. */
+  updateSpec(taskId: string, spec: string): void;
   /**
    * Approves a step waiting for approval. For the integration step this is the
    * moment the branch is pushed and the pull request opened, or the dashboard

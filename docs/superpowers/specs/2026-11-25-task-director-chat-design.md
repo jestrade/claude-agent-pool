@@ -12,13 +12,18 @@ talking it through with the Director, who already knows the whole team. The conv
 - A **Talk to Director** button on `failed` tasks opens a task dialog with a conversation about that task only.
 - The Director sees the task's failure comments: the task error, the error of the step that crashed, and the reports
   of the checks that rejected the work (the same comments Reprocess uses).
-- The Director **only advises**. It never executes anything from this dialog.
+- The Director advises and runs nothing, with one exception (added after the first version): once the user
+  agrees in the conversation, it can **rewrite the task's specification** (the `spec` step's output). It sends the
+  complete new text between `<updated_spec>` tags; the system replaces the spec of a `failed` task. It never
+  restarts the task: the user still presses Reprocess or Resume, and the development and checks that run next read
+  the new spec. What was derived from the old spec (research, technical design) is not redone.
 - A message outside the task's context is not answered and not kept: the user sees a fixed line saying we are
   talking about this task.
 
 ## Non-goals / anti-goals
 
-- No actions from the Director here (no reprocess, resume, cancel, approve, create). The user presses the buttons.
+- No other actions from the Director here (no reprocess, resume, cancel, approve, create): they are ignored.
+  The user presses the buttons.
 - The global chat does not change, and does not show or speak the task conversations.
 - Not a general assistant: a conversation that drifts away from the task must not leak into the Director's context.
 

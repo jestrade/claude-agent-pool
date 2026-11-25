@@ -113,6 +113,14 @@ export class Scheduler extends EventEmitter {
     this.rework(stepId, feedback);
   }
 
+  /** Replaces what a finished step produced (the user decided it should say something else). */
+  amendOutput(stepId: string, output: string): void {
+    const step = this.mustStep(stepId);
+    if (step.status === 'running') throw new Error(`A running step cannot be amended: ${stepId}`);
+    step.output = output;
+    this.emit('step', step);
+  }
+
   /** Records a problem on a step without changing its state (a failed publish, for example). */
   note(stepId: string, error: string | null): void {
     const step = this.mustStep(stepId);

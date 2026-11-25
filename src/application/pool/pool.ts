@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { annotateStep, buildPrompt, makeStepHook, reprocessTask, resumeTask } from '../../domain/pipeline.ts';
+import { annotateStep, buildPrompt, makeStepHook, reprocessTask, resumeTask, updateSpec } from '../../domain/pipeline.ts';
 import { loadRoles, type Role } from '../../domain/roles.ts';
 import { Scheduler } from '../../domain/scheduler.ts';
 import type { RunContext, RunFn, Step, Task } from '../../domain/types.ts';
@@ -102,6 +102,10 @@ export function createPool(opts: PoolOptions): Pool {
         throw new Error(`Cannot reprocess: the working folder no longer exists: ${task.workdir}`);
       }
       return reprocessTask(taskId, pool.scheduler, maxRounds).map((s) => s.title);
+    },
+
+    updateSpec(taskId, spec) {
+      updateSpec(taskId, pool.scheduler, spec);
     },
 
     approveStep(stepId) {

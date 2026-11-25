@@ -502,7 +502,7 @@ function renderTaskChat() {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
   });
   const box = h('div', { class: 'task-thread' },
-    thread.items.length ? thread.items.map(bubble) : h('div', { class: 'empty' }, 'Ask why it failed or what to do next. The Director only advises: you decide with the buttons below.'));
+    thread.items.length ? thread.items.map(bubble) : h('div', { class: 'empty' }, 'Ask why it failed or what to do next. The Director can rewrite the specification once you agree; you decide how to continue with the buttons below.'));
   $('task-chat-body').replaceChildren(
     h('div', { class: 'detail-head' },
       h('h3', {}, `Director · ${task.title}`),

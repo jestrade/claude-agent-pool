@@ -22,7 +22,7 @@ export interface DirectorChat {
   readonly busy: boolean;
   /**
    * Handles a user message. Messages are processed one at a time, in order. With a
-   * `taskId` the message belongs to that task's conversation, where the Director only advises.
+   * `taskId` the message belongs to that task's conversation, where the Director advises and can rewrite the specification.
    */
   send(text: string, activeProject: string | null, taskId?: string): void;
 }
@@ -47,6 +47,18 @@ export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => vo
       publish({ type: 'task-chat-note', taskId, text: taskChatNote(title) });
       return;
     }
+    if (reply.action?.type === 'update_spec') {
+      let note: string;
+      try {
+        pool.updateSpec(taskId, reply.action.spec);
+        note = 'I updated the specification. Press Reprocess or Resume to continue with it.';
+      } catch (err) {
+        note = `I could not update the specification: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      say('director', [reply.text, note].filter(Boolean).join('\n\n'), taskId);
+      return;
+    }
+    // Any other action is ignored: the rest of the decision is the user's, with the buttons.
     say('director', reply.text || 'I have nothing to add.', taskId);
   }
 
@@ -83,6 +95,7 @@ export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => vo
         pool.rejectStep(action.step, action.reason ?? DEFAULT_REJECTION);
         return null;
       case 'off_topic': // only meaningful in a task conversation
+      case 'update_spec':
         return null;
     }
   }
