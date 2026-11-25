@@ -36,7 +36,7 @@ export interface UsageReport {
   byModel: Array<{ model: string } & Totals>;
   byProject: Array<{ project: string; path: string; models: Record<string, ModelUsage> } & Totals>;
   /** Oldest day first, as YYYY-MM-DD in local time. */
-  byDay: Array<{ day: string; cost: number; sessions: number }>;
+  byDay: Array<{ day: string; cost: number; sessions: number; models: Record<string, number> }>;
   topSessions: Array<{ sessionId: string; project: string; startedAt: number; cost: number }>;
   /** Files that had no cost data, so they are not in the numbers. */
   skipped: number;
@@ -72,7 +72,7 @@ export function buildReport(sessions: SessionUsage[], skipped = 0): UsageReport 
   const totals: Totals = { ...empty(), sessions: sessions.length };
   const byModel = new Map<string, Totals>();
   const byProject = new Map<string, UsageReport['byProject'][number]>();
-  const byDay = new Map<string, { day: string; cost: number; sessions: number }>();
+  const byDay = new Map<string, UsageReport['byDay'][number]>();
 
   for (const s of sessions) {
     const { name, path } = projectName(s.cwd);
@@ -81,7 +81,7 @@ export function buildReport(sessions: SessionUsage[], skipped = 0): UsageReport 
     project.sessions += 1;
 
     const day = localDay(s.startedAt);
-    const d = byDay.get(day) ?? { day, cost: 0, sessions: 0 };
+    const d = byDay.get(day) ?? { day, cost: 0, sessions: 0, models: {} };
     d.cost += s.cost;
     d.sessions += 1;
     byDay.set(day, d);
@@ -93,6 +93,7 @@ export function buildReport(sessions: SessionUsage[], skipped = 0): UsageReport 
       m.sessions += 1;
       byModel.set(model, m);
       add(project, usage);
+      d.models[model] = (d.models[model] ?? 0) + usage.cost;
       add((project.models[model] ??= empty()), usage);
     }
   }

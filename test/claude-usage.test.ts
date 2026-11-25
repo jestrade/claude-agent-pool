@@ -28,6 +28,7 @@ test('the report adds up by model and by project', () => {
   assert.equal(r.byProject[0]!.models['claude-opus-5-5']!.cost, 6);
   assert.equal(r.byDay.length, 1);
   assert.equal(r.byDay[0]!.cost, 10);
+  assert.deepEqual(r.byDay[0]!.models, { 'claude-opus-5-5': 6, 'claude-haiku-5-5': 1, 'claude-sonnet-5-5': 3 });
   assert.equal(r.topSessions[0]!.sessionId, 'a');
   assert.equal(r.skipped, 2);
 });
