@@ -41,6 +41,8 @@ export interface NewTask {
   kind?: TaskKind;
   /** Dashboard tasks: files or folders with the data, copied into the task folder. */
   sources?: string[];
+  /** Code tasks that execute an approved plan: where that plan is in the knowledge base (`<project key>/<file>`). */
+  planEntry?: string;
 }
 
 export interface Pool {

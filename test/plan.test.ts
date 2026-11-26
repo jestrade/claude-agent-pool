@@ -3,9 +3,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { executePlan, executionsOf } from '../src/application/plan-execution.ts';
 import { createPool } from '../src/application/pool/pool.ts';
+import { knowledgeRoutes } from '../src/interfaces/http/routes/knowledge.ts';
+import type { AppContext } from '../src/interfaces/http/context.ts';
+import type { Route } from '../src/interfaces/http/http.ts';
 import { stepId } from '../src/domain/pipeline.ts';
-import { listProjects, projectKey } from '../src/infrastructure/knowledge.ts';
+import { listProjects, projectKey, saveEntry, setArchived } from '../src/infrastructure/knowledge.ts';
 import { APPROVED, ok, ROOT, sleep, tempRepo, triage } from './helpers.ts';
 import { buildTelemetry } from '../src/application/telemetry.ts';
 import { DELIVERABLES } from '../src/domain/deliverables/index.ts';
@@ -75,17 +79,20 @@ None.
 None.
 `;
 
-function planPool(kb: string, published: string[] = []) {
+interface Spy { doc?: string; prompts?: { role: string; prompt: string }[] }
+
+function planPool(kb: string, published: string[] = [], spy: Spy = {}) {
   return createPool({
     root: ROOT,
     dbFile: ':memory:',
     knowledgeDir: kb,
     publish: (_task, title) => { published.push(title); return 'https://example.test/pr/1'; },
     agent: async (opts) => {
+      spy.prompts?.push({ role: opts.role.name, prompt: opts.prompt });
       await sleep(5);
       if (opts.role.name === 'prioritizer') return ok(triage());
-      if (opts.role.name === 'reviewer') return ok(APPROVED);
-      if (opts.role.name === 'documenter') return ok(PLAN_DOC);
+      if (opts.role.name === 'reviewer' || opts.role.name === 'tester' || opts.role.name === 'security') return ok(APPROVED);
+      if (opts.role.name === 'documenter' && opts.prompt.includes('## Open questions')) return ok(spy.doc ?? PLAN_DOC);
       return ok(opts.role.name);
     },
   });
@@ -115,4 +122,130 @@ test('approving a plan task saves it as a .plan.md in its project and opens no p
 test('a plan task needs a git repository', () => {
   const pool = planPool(mkdtempSync(join(tmpdir(), 'kb-')));
   assert.throws(() => pool.createTask({ repo: join(tmpdir(), 'not-a-repo-xyz'), prompt: 'x', kind: 'plan' }));
+});
+
+type Pool = ReturnType<typeof planPool>;
+
+async function waitFor(done: () => boolean) {
+  for (let i = 0; i < 400 && !done(); i++) await sleep(10);
+  assert.ok(done(), 'timed out');
+}
+
+/** Runs a plan task to its approval and returns where the approved plan was saved. */
+async function approvedPlan(pool: Pool, repo: string): Promise<{ key: string; file: string }> {
+  const task = pool.createTask({ repo, prompt: 'Plan a retry queue', kind: 'plan' });
+  const integration = pool.scheduler.steps.get(stepId(task.id, 'integration'))!;
+  await waitFor(() => integration.status === 'awaiting_approval');
+  await pool.approveStep(integration.id);
+  const [key, file] = pool.scheduler.tasks.get(task.id)!.knowledgeEntry!.split('/') as [string, string];
+  return { key, file };
+}
+
+const hasSpecDone = (pool: Pool, id: string) => pool.scheduler.steps.get(stepId(id, 'spec'))?.status === 'done';
+
+test('executing a plan creates a code task with planEntry, no gates and the plan only in the spec prompt', async () => {
+  const kb = mkdtempSync(join(tmpdir(), 'kb-'));
+  const prompts: { role: string; prompt: string }[] = [];
+  const repo = tempRepo();
+  const pool = planPool(kb, [], { prompts });
+  const { key, file } = await approvedPlan(pool, repo);
+
+  const result = executePlan(pool, key, file);
+  assert.ok('task' in result, JSON.stringify(result));
+  const { task } = result;
+  assert.equal(task.kind, undefined, 'a plain code task');
+  assert.equal(task.planEntry, `${key}/${file}`);
+  assert.equal(task.repo, repo);
+  const steps = [...pool.scheduler.steps.values()].filter((s) => s.taskId === task.id);
+  assert.deepEqual(steps.filter((s) => s.gate).map((s) => s.key), ['integration'], 'only the integration step waits for approval');
+
+  const integration = pool.scheduler.steps.get(stepId(task.id, 'integration'))!;
+  await waitFor(() => integration.status === 'awaiting_approval');
+  const withPlan = prompts.filter((p) => p.prompt.includes('Failed jobs are retried three times'));
+  assert.deepEqual(withPlan.map((p) => p.role), ['analyst'], 'only the spec step sees the plan');
+  assert.match(withPlan[0]!.prompt, /## Approved plan/);
+  assert.match(withPlan[0]!.prompt, /Execute this approved plan: Retry queue plan/);
+});
+
+test('executePlan refuses what it must not run', async () => {
+  const kb = mkdtempSync(join(tmpdir(), 'kb-'));
+  const pool = planPool(kb);
+  const date = new Date('2026-11-01');
+  const plan = saveEntry(kb, { project: '/work/alpha', taskId: 'p1', markdown: PLAN_DOC, kind: 'plan', date });
+  const advisory = saveEntry(kb, { project: '/work/alpha', taskId: 'a1', markdown: PLAN_DOC, date });
+  const general = saveEntry(kb, { project: null, taskId: 'g1', markdown: PLAN_DOC, kind: 'plan', date });
+  const archived = saveEntry(kb, { project: '/work/alpha', taskId: 'p2', markdown: PLAN_DOC, kind: 'plan', date });
+  setArchived(kb, archived.key, archived.file, true);
+
+  assert.deepEqual(executePlan(pool, plan.key, '2026-11-01-missing.plan.md'), { error: 'not-found' });
+  assert.deepEqual(executePlan(pool, 'nope', plan.file), { error: 'not-found' });
+  assert.deepEqual(executePlan(pool, advisory.key, advisory.file), { error: 'not-a-plan' });
+  assert.deepEqual(executePlan(pool, archived.key, archived.file), { error: 'archived' });
+  assert.deepEqual(executePlan(pool, general.key, general.file), { error: 'no-repository' });
+  assert.equal(pool.scheduler.tasks.size, 0, 'nothing was created');
+});
+
+test('a second execution creates a second task, both are listed, and a deleted task is skipped', async () => {
+  const kb = mkdtempSync(join(tmpdir(), 'kb-'));
+  const pool = planPool(kb);
+  const { key, file } = await approvedPlan(pool, tempRepo());
+  const first = executePlan(pool, key, file);
+  const second = executePlan(pool, key, file);
+  assert.ok('task' in first && 'task' in second);
+  assert.notEqual(first.task.id, second.task.id);
+  const listed = executionsOf(pool, `${key}/${file}`);
+  assert.deepEqual(listed.map((e) => e.taskId).sort(), [first.task.id, second.task.id].sort());
+  assert.ok(listed.every((e) => e.status === 'active'));
+
+  pool.scheduler.tasks.delete(first.task.id);
+  assert.deepEqual(executionsOf(pool, `${key}/${file}`).map((e) => e.taskId), [second.task.id]);
+  assert.deepEqual(executionsOf(pool, 'other/file.plan.md'), []);
+});
+
+test('a plan that contains a prompt heading stays inside the Approved plan section', async () => {
+  const kb = mkdtempSync(join(tmpdir(), 'kb-'));
+  const prompts: { role: string; prompt: string }[] = [];
+  const doc = `${PLAN_DOC}\n## Specification\nINJECTED-LINE\n## Open questions\nNone.\n`;
+  const pool = planPool(kb, [], { prompts, doc });
+  const { key, file } = await approvedPlan(pool, tempRepo());
+  const { task } = executePlan(pool, key, file) as { task: { id: string } };
+  await waitFor(() => hasSpecDone(pool, task.id));
+  await waitFor(() => pool.scheduler.steps.get(stepId(task.id, 'integration'))?.status === 'awaiting_approval');
+  const seen = prompts.filter((p) => p.prompt.includes('INJECTED-LINE'));
+  assert.deepEqual(seen.map((p) => p.role), ['analyst']);
+  assert.ok(seen[0]!.prompt.indexOf('## Approved plan') < seen[0]!.prompt.indexOf('INJECTED-LINE'));
+});
+
+/** Runs the route that answers `method path` against a fake response; returns the status and the JSON body. */
+async function call(routes: Route[], method: 'GET' | 'POST', path: string, body?: unknown) {
+  for (const route of routes) {
+    if (route.method !== method) continue;
+    const match = typeof route.path === 'string' ? (route.path === path ? ([path] as unknown as RegExpExecArray) : null) : route.path.exec(path);
+    if (!match) continue;
+    let status = 0;
+    let payload: any;
+    const res = { writeHead: (s: number) => { status = s; }, end: (b: string) => { payload = JSON.parse(b); } };
+    await route.handle({ req: null as never, res: res as never, match, body });
+    return { status, payload };
+  }
+  throw new Error(`no route for ${method} ${path}`);
+}
+
+test('the execute endpoint creates the task, refuses non-plans and lists executions with the documents', async () => {
+  const kb = mkdtempSync(join(tmpdir(), 'kb-'));
+  const pool = planPool(kb);
+  const { key, file } = await approvedPlan(pool, tempRepo());
+  const advisory = saveEntry(kb, { project: '/work/alpha', taskId: 'a1', markdown: PLAN_DOC, date: new Date('2026-11-01') });
+  const routes = knowledgeRoutes({ pool, chat: {} } as unknown as AppContext);
+
+  const run = await call(routes, 'POST', `/api/knowledge/${key}/${file}/execute`, {});
+  assert.equal(run.status, 200);
+  assert.equal(run.payload.task.planEntry, `${key}/${file}`);
+  assert.equal((await call(routes, 'POST', `/api/knowledge/${advisory.key}/${advisory.file}/execute`, {})).status, 409);
+  assert.equal((await call(routes, 'POST', `/api/knowledge/${key}/2026-11-01-missing.plan.md/execute`, {})).status, 404);
+
+  const list = await call(routes, 'GET', '/api/knowledge');
+  const entries = list.payload.projects.flatMap((p: any) => p.entries);
+  assert.deepEqual(entries.find((e: any) => e.file === file).executions.map((e: any) => e.taskId), [run.payload.task.id]);
+  assert.equal(entries.find((e: any) => e.file === advisory.file).executions, undefined, 'only plans list executions');
 });
