@@ -153,3 +153,31 @@ test('archived documents stay readable but leave the agents context; delete remo
   assert.deepEqual(listProjects(root), []);
   assert.equal(deleteEntry(root, a.key, a.file), false, 'already gone');
 });
+
+test('a plan is saved with the .plan suffix and listed with kind plan', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-'));
+  const plan = saveEntry(root, { project: '/work/alpha', taskId: 't1', markdown: DOC, kind: 'plan', date: new Date('2026-11-01') });
+  const advisory = saveEntry(root, { project: '/work/alpha', taskId: 't2', markdown: DOC, date: new Date('2026-11-02') });
+  assert.equal(plan.file, '2026-11-01-t1.plan.md');
+  assert.equal(advisory.file, '2026-11-02-t2.md');
+
+  const entries = () => listProjects(root)[0]!.entries;
+  const find = (file: string) => entries().find((e) => e.file === file)!;
+  assert.equal(find(plan.file).kind, 'plan');
+  assert.equal(find(plan.file).taskId, 't1');
+  assert.equal(find(advisory.file).kind, 'advisory');
+
+  assert.equal(setArchived(root, plan.key, plan.file, true), true);
+  assert.equal(find(plan.file).archived, true);
+  assert.equal(find(plan.file).kind, 'plan');
+  assert.equal(setArchived(root, plan.key, plan.file, false), true);
+  assert.equal(find(plan.file).kind, 'plan');
+});
+
+test('only one .plan suffix is stripped from the task id of a plan entry', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-'));
+  const saved = saveEntry(root, { project: '/work/alpha', taskId: 'x.plan', markdown: DOC, kind: 'plan', date: new Date('2026-11-01') });
+  const entry = listProjects(root)[0]!.entries.find((e) => e.file === saved.file)!;
+  assert.equal(entry.kind, 'plan');
+  assert.equal(entry.taskId, 'x-plan');
+});

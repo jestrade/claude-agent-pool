@@ -80,7 +80,7 @@ test('the insights point at the dominant failure', () => {
 });
 
 test('knowledge documents are counted by project and period', () => {
-  const entry = (date: string, archived = false) => ({ file: `${date}-x.md`, archived, date, taskId: 'x', title: 't', goals: [], decisions: [] });
+  const entry = (date: string, archived = false) => ({ file: `${date}-x.md`, kind: 'advisory' as const, archived, date, taskId: 'x', title: 't', goals: [], decisions: [] });
   const projects = [{ key: 'k', name: 'app', path: null, entries: [entry('2026-11-20'), entry('2026-11-21', true), entry('2026-10-01')] }];
   const r = buildTelemetry({ tasks: [], steps: [], projects }, { from: '2026-11-01' });
   assert.deepEqual(r.deliverables.knowledge, [{ project: 'app', documents: 2, archived: 1 }]);
