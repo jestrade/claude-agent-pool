@@ -1609,7 +1609,23 @@ $('main-nav').addEventListener('focusout', (e) => {
 });
 showTab('tasks');
 
+// Phones (not iPads) have no Office tab; leave it if the viewport shrinks while it is open.
+const phoneQuery = window.matchMedia('(max-width: 600px)');
+const leaveOfficeOnPhone = () => { if (phoneQuery.matches && !$('panel-office').hidden) showTab('tasks'); };
+phoneQuery.addEventListener('change', leaveOfficeOnPhone);
+leaveOfficeOnPhone();
+
 // ── Chat ────────────────────────────────────────────────────────────────────
+
+const chatToggle = $('chat-toggle');
+function setChatCollapsed(collapsed) {
+  document.querySelector('.chat').classList.toggle('collapsed', collapsed);
+  chatToggle.setAttribute('aria-expanded', String(!collapsed));
+  chatToggle.textContent = collapsed ? 'Show chat' : 'Hide chat';
+  try { localStorage.setItem('chatCollapsed', collapsed ? '1' : '0'); } catch { /* no storage */ }
+}
+chatToggle.addEventListener('click', () => setChatCollapsed(chatToggle.getAttribute('aria-expanded') === 'true'));
+try { if (localStorage.getItem('chatCollapsed') === '1') setChatCollapsed(true); } catch { /* no storage */ }
 
 function renderChat() {
   const box = $('messages');

@@ -288,9 +288,29 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 @media (max-width: 820px) {
   body { height: auto; }
   .top { flex-wrap: wrap; }
-  .layout { grid-template-columns: 1fr; }
+  body { overflow-x: hidden; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .layout > * { min-width: 0; }
   .chat { border-right: 0; border-bottom: 1px solid var(--line); max-height: 60vh; }
+  .chat-head { flex-wrap: wrap; }
+  .project-row, .composer-foot { flex-wrap: wrap; }
+  .composer-foot .hint { flex: 1 1 100%; }
+  .send-row { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+  .meters { margin-left: 0; flex: 1 1 100%; }
+  /* The board must not clip the section menu that drops out of it. */
+  .board { overflow: visible; }
 }
+
+/* Phones only (iPads keep the Office): no Office tab, a smaller header. */
+@media (max-width: 600px) {
+  #tab-office, #panel-office { display: none !important; }
+  .main-tabs { right: 0; max-width: none; }
+}
+
+/* Collapsible chat */
+.chat-toggle { margin-left: 0; }
+.chat.collapsed .messages, .chat.collapsed .composer { display: none; }
+.chat.collapsed { max-height: none; }
 
 .form-error { color: var(--failed); font-size: 13px; margin-top: 4px; }
 .form-ok { color: var(--ok-text); font-size: 13px; margin-top: 4px; }
