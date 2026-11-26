@@ -104,6 +104,11 @@ export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => vo
   async function perform(action: DirectorAction, activeProject: string | null): Promise<string | null> {
     switch (action.type) {
       case 'create_task':
+        if (action.kind === 'plan') {
+          if (!activeProject) return 'I did not create the task: pick a project first.';
+          pool.createTask({ repo: activeProject, prompt: action.description, gates: action.approve_spec ? ['spec'] : [], kind: 'plan' });
+          return null;
+        }
         if (action.kind) {
           pool.createTask({
             repo: activeProject ?? '',

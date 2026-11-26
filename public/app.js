@@ -282,11 +282,11 @@ function renderTask(task) {
     columns.push(h('div', { class: 'col' }, nodes.map(renderNode)));
   }
   const skipped = steps.filter((s) => s.status === 'skipped').map(agentName);
-  const meta = [task.kind === 'dashboard' || task.kind === 'advisory' ? task.kind : `${baseName(task.repo)}`, `priority ${task.priority}`, `equivalent cost ${money(cost)}`];
+  const meta = [task.kind === 'dashboard' || task.kind === 'advisory' ? task.kind : task.kind === 'plan' ? `plan · ${baseName(task.repo)}` : `${baseName(task.repo)}`, `priority ${task.priority}`, `equivalent cost ${money(cost)}`];
   if (task.branch) meta.push(`branch ${task.branch}`);
   if (task.kind && task.kind !== 'code' && task.sources?.length) meta.push(`files: ${task.sources.join(', ')}`);
   if (task.documentPath) meta.push(`document ${task.documentPath}`);
-  return h('article', { class: 'task' },
+  return h('article', { class: 'task', id: `task-${task.id}` },
     h('div', { class: 'task-head' },
       h('div', {},
         h('div', { class: 'task-title' }, task.title),
@@ -294,7 +294,8 @@ function renderTask(task) {
       h('div', { class: 'task-actions' },
         task.prUrl ? h('a', { class: 'chip', href: task.prUrl, target: '_blank', rel: 'noopener' }, 'Pull request') : null,
         task.artifactUrl ? h('a', { class: 'chip', href: task.artifactUrl, target: '_blank', rel: 'noopener' }, 'Dashboard') : null,
-        task.knowledgeEntry ? h('button', { class: 'chip', type: 'button', title: 'Open the approved document', onclick: () => openKnowledge(task.knowledgeEntry) }, 'Document') : null,
+        task.knowledgeEntry ? h('button', { class: 'chip', type: 'button', title: 'Open the approved document', onclick: () => openKnowledge(task.knowledgeEntry) }, task.kind === 'plan' ? 'Plan' : 'Document') : null,
+        task.planEntry ? h('button', { class: 'chip', type: 'button', title: 'Open the plan this task executes', onclick: () => openKnowledge(task.planEntry) }, 'Plan') : null,
         task.source ? h('a', { class: 'chip', href: task.source.url, target: '_blank', rel: 'noopener' }, 'ClickUp') : null,
         task.status === 'active'
           ? h('button', { class: 'danger small-btn', type: 'button', onclick: () => taskAction(task, 'cancel') }, 'Cancel')
@@ -332,6 +333,7 @@ function actionsMenu(items) {
     h('div', { class: 'actions-list', role: 'menu' },
       items.map((item) => {
         const button = h('button', { class: item.danger ? 'ghost danger' : 'ghost', type: 'button', role: 'menuitem', title: item.title ?? '' }, item.label);
+        if (item.disabled) button.disabled = true;
         // An item that shows feedback in its own label (keepOpen) leaves the menu open until it calls closeMenuOf.
         button.addEventListener('click', () => {
           if (!item.keepOpen) root.open = false;
@@ -460,6 +462,8 @@ function renderDetail() {
             ? 'Approving publishes the page as a Claude artifact. It is private to you until you share it from claude.ai.'
             : task.kind === 'advisory'
               ? 'Approving saves the final document as proposal.md in the task folder. Nothing is published outside.'
+              : task.kind === 'plan'
+                ? "Approving saves the plan to the project's knowledge base. Nothing is published outside; you run it with Execute plan."
               : `Approving pushes branch ${task.branch} and opens a pull request against ${task.baseBranch ?? 'the base branch'}.`)
         : null,
       feedback,
@@ -467,7 +471,7 @@ function renderDetail() {
         h('button', { class: 'danger', type: 'button', onclick: (e) => act('reject', e.currentTarget) },
           publishing ? 'Request changes' : 'Reject and redo'),
         h('button', { type: 'button', onclick: (e) => act('approve', e.currentTarget) },
-          publishing ? (task.kind === 'dashboard' ? 'Publish artifact' : task.kind === 'advisory' ? 'Approve and save document' : 'Push and open pull request') : 'Approve'))));
+          publishing ? (task.kind === 'dashboard' ? 'Publish artifact' : task.kind === 'advisory' ? 'Approve and save document' : task.kind === 'plan' ? 'Approve and save plan' : 'Push and open pull request') : 'Approve'))));
   }
   $('detail-body').replaceChildren(...body.filter(Boolean));
 }
@@ -618,8 +622,20 @@ async function loadKnowledge() {
   renderKnowledge();
 }
 
+/** The tasks that were started from a plan, newest first (read from the live task list, so statuses stay current). */
+function executionsOfPlan(key, file) {
+  return [...state.tasks.values()].filter((t) => t.planEntry === `${key}/${file}`).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** Shows a task's card on the Tasks tab. */
+function showTask(taskId) {
+  showTab('tasks');
+  renderBoard();
+  $(`task-${taskId}`)?.scrollIntoView({ block: 'center' });
+}
+
 /**
- * Archive / Restore and Delete for a document, as menu entries. Delete asks for a second click, in place, before it
+ * Execute plan (plans only), Archive / Restore and Delete for a document, as menu entries. Delete asks for a second click, in place, before it
  * removes anything: `run` receives the button so it can show "Confirm delete" on it.
  */
 function knowledgeItems(project, entry, onDone = () => {}) {
@@ -633,7 +649,38 @@ function knowledgeItems(project, entry, onDone = () => {}) {
     }
   };
   let armed = null;
+  let armedExecute = null;
+  const executions = executionsOfPlan(project.key, entry.file);
+  const execute = {
+    label: executions.length ? 'Execute again' : 'Execute plan',
+    title: project.path ? 'Start a code task that implements this approved plan' : 'This plan has no repository',
+    disabled: !project.path, keepOpen: true,
+    async run(button) {
+      const label = button.textContent;
+      if (executions.length && !armedExecute) {
+        button.textContent = 'Click again to confirm';
+        armedExecute = setTimeout(() => {
+          armedExecute = null;
+          button.textContent = label;
+          closeMenuOf(button);
+        }, 4000);
+        return;
+      }
+      clearTimeout(armedExecute);
+      armedExecute = null;
+      try {
+        const { task } = await post(`/api/knowledge/${encodeURIComponent(project.key)}/${encodeURIComponent(entry.file)}/execute`, {});
+        state.tasks.set(task.id, task);
+        $('knowledge-dialog').close();
+        showTask(task.id);
+      } catch (err) {
+        alert(err.message);
+        closeMenuOf(button);
+      }
+    },
+  };
   return [
+    ...(entry.kind === 'plan' && !entry.archived ? [execute] : []),
     {
       label: entry.archived ? 'Restore' : 'Archive',
       title: entry.archived ? 'Bring it back to the project' : 'Hide it and stop sharing it with the agents',
@@ -661,7 +708,7 @@ function knowledgeItems(project, entry, onDone = () => {}) {
 
 /** The same entries as plain buttons, for the document lists. */
 function knowledgeButtons(project, entry, onDone = () => {}) {
-  return knowledgeItems(project, entry, onDone).map((item) => {
+  return knowledgeItems(project, entry, onDone).filter((item) => item.label !== 'Execute plan' && item.label !== 'Execute again').map((item) => {
     const button = h('button', { class: `${item.danger ? 'danger' : 'ghost'} small-btn`, type: 'button', title: item.title }, item.label);
     button.addEventListener('click', () => item.run(button));
     return button;
@@ -672,6 +719,7 @@ function renderKnowledgeEntry(project, entry) {
   return h('article', { class: `kb-entry${entry.archived ? ' archived' : ''}` },
     h('div', { class: 'kb-head' },
       h('button', { class: 'kb-title', type: 'button', onclick: () => openKnowledge(`${project.key}/${entry.file}`) }, entry.title),
+      entry.kind === 'plan' ? h('span', { class: 'chip' }, 'Plan') : null,
       h('span', { class: 'kb-date' }, entry.date),
       h('span', { class: 'kb-actions' }, knowledgeButtons(project, entry))),
     entry.goals.length
@@ -702,7 +750,7 @@ function renderKnowledge() {
                   ...archived.map((entry) => renderKnowledgeEntry(project, entry)))
               : null);
         })
-      : [h('div', { class: 'empty' }, 'Approved advisory documents are kept here, by project: the goals set and why each decision was taken.')]),
+      : [h('div', { class: 'empty' }, 'Approved advisory documents and plans are kept here, by project: the goals set and why each decision was taken.')]),
   );
 }
 
@@ -787,6 +835,15 @@ async function openKnowledge(ref) {
   renderDocument();
 }
 
+/** "Executed by:" followed by one button per task started from the open plan; nothing when there is none. */
+function executionsLine(key, file) {
+  const runs = executionsOfPlan(key, file);
+  if (!runs.length) return null;
+  return h('div', { class: 'detail-meta' }, 'Executed by: ',
+    ...runs.map((t) => h('button', { class: 'chip', type: 'button', title: t.title, onclick: () => { $('knowledge-dialog').close(); showTask(t.id); } },
+      `${t.id} · ${TASK_STATUS[t.status]}`)));
+}
+
 function renderDocument() {
   if (!openDoc) return;
   const { key, file, markdown } = openDoc;
@@ -806,10 +863,12 @@ function renderDocument() {
           title: 'Talk it over with the Director and change the document if needed',
           onclick: toggleDocumentChat,
         }, 'Chat with Director') : null,
-        actionsMenu([
+        actionsMenu(((own) => [
+          ...own.filter((item) => /^Execute/.test(item.label)),
           ...(markdown !== null ? documentExportItems(markdown, entry?.title ?? file) : []),
-          ...(project && entry ? knowledgeItems(project, entry, () => $('knowledge-dialog').close()) : []),
-        ]))),
+          ...own.filter((item) => !/^Execute/.test(item.label)),
+        ])(project && entry ? knowledgeItems(project, entry, () => $('knowledge-dialog').close()) : [])))),
+    ...(entry?.kind === 'plan' ? [executionsLine(key, file)] : []),
     h('div', { class: 'doc-scroll' }, article),
     openDoc.chatOpen ? h('section', { class: 'doc-chat', id: 'doc-chat' }) : null,
   ].filter(Boolean));
@@ -2182,7 +2241,9 @@ function announceStep(step, before) {
         ? `${agentName(step)} has a dashboard ready to publish, waiting for your approval.`
         : state.tasks.get(step.taskId)?.kind === 'advisory'
           ? `${agentName(step)} has the final document ready for your approval.`
-          : `${agentName(step)} has a pull request ready for your approval.`)
+          : state.tasks.get(step.taskId)?.kind === 'plan'
+            ? `${agentName(step)} has the final plan ready for your approval.`
+            : `${agentName(step)} has a pull request ready for your approval.`)
       : `${agentName(step)} is waiting for your approval.`);
   }
 }

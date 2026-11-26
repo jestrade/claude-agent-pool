@@ -10,7 +10,7 @@ export type DirectorAction =
   | { type: 'update_spec'; spec: string }
   /** Document scope only: the complete new text of the document, after the user agreed to the change. */
   | { type: 'update_document'; markdown: string }
-  | { type: 'create_task'; description: string; approve_spec?: boolean; kind?: 'dashboard' | 'advisory'; sources?: string[] }
+  | { type: 'create_task'; description: string; approve_spec?: boolean; kind?: 'dashboard' | 'advisory' | 'plan'; sources?: string[] }
   | { type: 'approve'; step: string }
   | { type: 'reject'; step: string; reason?: string }
   | { type: 'cancel'; task: string }
@@ -51,6 +51,7 @@ export function parseDirectorReply(output: string): { text: string; action: Dire
         action.kind = a.kind;
         action.sources = Array.isArray(a.sources) ? a.sources.filter((p: unknown): p is string => typeof p === 'string' && p.trim() !== '') : [];
       }
+      if (a.kind === 'plan') action.kind = 'plan'; // a plan is read from the repository: it takes no files
       return { text, action };
     }
     if ((a?.type === 'cancel' || a?.type === 'resume') && typeof a.task === 'string') {

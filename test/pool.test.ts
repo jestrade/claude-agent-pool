@@ -432,6 +432,8 @@ test('Director: an advisory action is accepted with its context files', () => {
   assert.deepEqual(r.action, { type: 'create_task', description: 'How should the office work?', approve_spec: false, kind: 'advisory', sources: ['/ctx/org.pdf'] });
   const unknown = parseDirectorReply('x ```action\n{"type":"create_task","kind":"mystery","description":"y"}\n```').action;
   assert.deepEqual(unknown, { type: 'create_task', description: 'y', approve_spec: false }, 'an unknown kind is ignored');
+  const plan = parseDirectorReply('Planning it.\n```action\n{"type":"create_task","kind":"plan","description":"Plan a retry queue","sources":["/x/ignored"]}\n```').action;
+  assert.deepEqual(plan, { type: 'create_task', description: 'Plan a retry queue', approve_spec: false, kind: 'plan' }, 'a plan takes no sources');
 });
 
 test('the agents shell sandbox denies credentials, limits the network and allows commits', async () => {

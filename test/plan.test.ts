@@ -3,6 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { createDirectorChat, type ChatEvent } from '../src/application/director-chat.ts';
 import { executePlan, executionsOf } from '../src/application/plan-execution.ts';
 import { createPool } from '../src/application/pool/pool.ts';
 import { knowledgeRoutes } from '../src/interfaces/http/routes/knowledge.ts';
@@ -248,4 +249,46 @@ test('the execute endpoint creates the task, refuses non-plans and lists executi
   const entries = list.payload.projects.flatMap((p: any) => p.entries);
   assert.deepEqual(entries.find((e: any) => e.file === file).executions.map((e: any) => e.taskId), [run.payload.task.id]);
   assert.equal(entries.find((e: any) => e.file === advisory.file).executions, undefined, 'only plans list executions');
+});
+
+const PLAN_ACTION = '```action\n{"type":"create_task","kind":"plan","description":"Plan a retry queue"}\n```';
+
+function directorSetup() {
+  const events: ChatEvent[] = [];
+  const pool = createPool({
+    root: ROOT,
+    dbFile: ':memory:',
+    knowledgeDir: mkdtempSync(join(tmpdir(), 'kb-')),
+    agent: async () => ok(`On it.\n${PLAN_ACTION}`),
+    run: async () => ok('x'),
+  });
+  const chat = createDirectorChat(pool, (e) => events.push(e));
+  const settled = async () => {
+    for (let i = 0; i < 200; i++) {
+      const last = events.at(-1);
+      if (last?.type === 'director' && !last.busy) return;
+      await sleep(10);
+    }
+    throw new Error('the Director never finished');
+  };
+  return { pool, chat, events, settled };
+}
+
+test('the Director creates a plan task for the active project', async () => {
+  const t = directorSetup();
+  const repo = tempRepo();
+  t.chat.send('plan a retry queue', repo);
+  await t.settled();
+  const tasks = [...t.pool.scheduler.tasks.values()];
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0]!.kind, 'plan');
+  assert.equal(tasks[0]!.project, repo);
+});
+
+test('the Director does not create a plan task without a project', async () => {
+  const t = directorSetup();
+  t.chat.send('plan a retry queue', null);
+  await t.settled();
+  assert.equal(t.pool.scheduler.tasks.size, 0);
+  assert.match(t.pool.store.chat().map((m) => m.text).join('\n'), /pick a project first/);
 });
