@@ -16,12 +16,14 @@ export function executePlan(pool: Pool, key: string, file: string): { task: Task
   if (entry.kind !== 'plan') return { error: 'not-a-plan' };
   if (entry.archived) return { error: 'archived' };
   if (!project.path) return { error: 'no-repository' };
-  if (readEntry(pool.knowledgeDir, key, file) === null) return { error: 'not-found' };
+  const planText = readEntry(pool.knowledgeDir, key, file);
+  if (planText === null) return { error: 'not-found' };
   const task = pool.createTask({
     repo: project.path,
     prompt: `Execute this approved plan: ${entry.title}`,
     gates: [],
     planEntry: `${key}/${file}`,
+    planText,
   });
   return { task };
 }

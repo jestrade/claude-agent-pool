@@ -10,7 +10,7 @@ import { knowledgeRoutes } from '../src/interfaces/http/routes/knowledge.ts';
 import type { AppContext } from '../src/interfaces/http/context.ts';
 import type { Route } from '../src/interfaces/http/http.ts';
 import { stepId } from '../src/domain/pipeline.ts';
-import { listProjects, projectKey, saveEntry, setArchived } from '../src/infrastructure/knowledge.ts';
+import { deleteEntry, listProjects, projectKey, saveEntry, setArchived } from '../src/infrastructure/knowledge.ts';
 import { APPROVED, ok, ROOT, sleep, tempRepo, triage } from './helpers.ts';
 import { buildTelemetry } from '../src/application/telemetry.ts';
 import { DELIVERABLES } from '../src/domain/deliverables/index.ts';
@@ -291,4 +291,18 @@ test('the Director does not create a plan task without a project', async () => {
   await t.settled();
   assert.equal(t.pool.scheduler.tasks.size, 0);
   assert.match(t.pool.store.chat().map((m) => m.text).join('\n'), /pick a project first/);
+});
+
+test('the plan travels with the task: deleting the plan after Execute does not change what the spec step reads', async () => {
+  const kb = mkdtempSync(join(tmpdir(), 'kb-'));
+  const prompts: { role: string; prompt: string }[] = [];
+  const pool = planPool(kb, [], { prompts });
+  const { key, file } = await approvedPlan(pool, tempRepo());
+  const { task } = executePlan(pool, key, file) as { task: { id: string } };
+  assert.equal(deleteEntry(kb, key, file), true, 'the plan is deleted before the specification step starts');
+
+  await waitFor(() => hasSpecDone(pool, task.id));
+  const spec = prompts.filter((p) => p.role === 'analyst' && p.prompt.includes('Execute this approved plan'));
+  assert.equal(spec.length, 1);
+  assert.match(spec[0]!.prompt, /Failed jobs are retried three times/);
 });

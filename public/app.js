@@ -668,12 +668,14 @@ function knowledgeItems(project, entry, onDone = () => {}) {
       }
       clearTimeout(armedExecute);
       armedExecute = null;
+      button.disabled = true; // a second click while the task is being created would start a second pipeline
       try {
         const { task } = await post(`/api/knowledge/${encodeURIComponent(project.key)}/${encodeURIComponent(entry.file)}/execute`, {});
         state.tasks.set(task.id, task);
         $('knowledge-dialog').close();
         showTask(task.id);
       } catch (err) {
+        button.disabled = false;
         alert(err.message);
         closeMenuOf(button);
       }

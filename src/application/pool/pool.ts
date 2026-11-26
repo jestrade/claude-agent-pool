@@ -6,7 +6,7 @@ import { loadRoles, type Role } from '../../domain/roles.ts';
 import { Scheduler } from '../../domain/scheduler.ts';
 import type { RunContext, RunFn, Step, Task } from '../../domain/types.ts';
 import { openStore } from '../../infrastructure/db.ts';
-import { contextFor, readEntry } from '../../infrastructure/knowledge.ts';
+import { contextFor } from '../../infrastructure/knowledge.ts';
 import { runClaude, type PlanLimits } from '../../infrastructure/runner.ts';
 import { buildRolePlugin } from '../../infrastructure/skills.ts';
 import { createPartWorktree, publishBranch } from '../../infrastructure/workspace.ts';
@@ -168,9 +168,8 @@ export function createPool(opts: PoolOptions): Pool {
       if (step.part && !step.workdir) step.workdir = createPartWorktree(task, step.key);
       const history = step.key === 'triage' ? store.history() : '';
       const knowledge = task.kind === 'advisory' ? contextFor(knowledgeDir, task.project) : '';
-      // A task that executes an approved plan gives it to its specification step.
-      const [planKey, planFile] = task.planEntry?.split('/') ?? [];
-      const plan = step.key === 'spec' && planKey && planFile ? (readEntry(knowledgeDir, planKey, planFile) ?? '') : '';
+      // A task that executes an approved plan gives its copy of the plan to its specification step.
+      const plan = step.key === 'spec' ? (task.planText ?? '') : '';
       return launch(step, task, ctx, buildPrompt(step, task, pool.scheduler, history, knowledge, plan), step.workdir ?? task.workdir);
     });
 

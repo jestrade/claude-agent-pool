@@ -109,6 +109,8 @@ export interface Task {
   knowledgeEntry?: string;
   /** Code tasks that execute an approved plan: where that plan is in the knowledge base (`<project key>/<file>`). */
   planEntry?: string;
+  /** Code tasks that execute an approved plan: the plan as it was when the task started, so later edits or a delete do not change it. */
+  planText?: string;
   /** When the user archived the task (finished tasks only); archived tasks live in the history. */
   archivedAt?: number;
 }

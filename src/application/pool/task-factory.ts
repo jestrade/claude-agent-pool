@@ -60,7 +60,7 @@ export function prepareTask(input: NewTask, root: string, roles: Map<string, Rol
     ...(folderTask ? { kind: input.kind, sources } : {}),
     ...(input.kind === 'advisory' && input.repo ? { project: input.repo } : {}),
     // A plan is read in an isolated copy of its repository, like a code task, but it only delivers a document.
-    ...(input.planEntry ? { planEntry: input.planEntry } : {}),
+    ...(input.planEntry ? { planEntry: input.planEntry, planText: input.planText ?? '' } : {}),
     ...(input.kind === 'plan' ? { kind: 'plan' as const, project: input.repo } : {}),
   };
   return { task, steps: buildSteps(task, roles, { gates: input.gates }) };
