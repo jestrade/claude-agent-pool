@@ -299,18 +299,8 @@ function renderTask(task) {
         task.status === 'active'
           ? h('button', { class: 'danger small-btn', type: 'button', onclick: () => taskAction(task, 'cancel') }, 'Cancel')
           : null,
-        RESUMABLE.includes(task.status)
-          ? h('button', { class: 'ghost small-btn', type: 'button', onclick: () => taskAction(task, 'resume') }, 'Resume')
-          : null,
-        task.status === 'failed'
-          ? h('button', { class: 'ghost small-btn', type: 'button', title: 'Send it back to the right agent, using the failure comments', onclick: () => taskAction(task, 'reprocess') }, 'Reprocess')
-          : null,
-        task.status === 'failed'
-          ? h('button', { class: 'ghost small-btn', type: 'button', title: 'Decide what to do next by talking it through with the Director', onclick: () => openTaskChat(task.id) }, 'Talk to Director')
-          : null,
-        task.archivedAt
-          ? h('button', { class: 'ghost small-btn', type: 'button', onclick: () => taskAction(task, 'unarchive') }, 'Restore')
-          : task.status !== 'active'
+        actionsMenu(taskMenuItems(task)),
+        !task.archivedAt && task.status !== 'active'
             ? h('button', { class: 'ghost small-btn', type: 'button', title: 'Move to the history', onclick: () => taskAction(task, 'archive') }, 'Archive')
             : null,
         h('span', { class: `badge s-${task.status}` }, TASK_STATUS[task.status]))),
@@ -322,6 +312,35 @@ function renderTask(task) {
     skipped.length ? h('div', { class: 'task-meta skipped' }, `Not needed for this task: ${skipped.join(', ')}`) : null,
     task.prompt?.trim() ? h('div', { class: 'task-prompt' }, task.prompt) : null);
 }
+
+/** The entries of a task's Actions menu; each applies only in certain states. */
+function taskMenuItems(task) {
+  const failed = task.status === 'failed';
+  return [
+    RESUMABLE.includes(task.status) && { label: 'Resume', run: () => taskAction(task, 'resume') },
+    failed && { label: 'Reprocess', title: 'Send it back to the right agent, using the failure comments', run: () => taskAction(task, 'reprocess') },
+    failed && { label: 'Talk to Director', title: 'Decide what to do next by talking it through with the Director', run: () => openTaskChat(task.id) },
+    task.archivedAt && { label: 'Restore', run: () => taskAction(task, 'unarchive') },
+  ].filter(Boolean);
+}
+
+/** A dropdown button labelled "Actions"; renders nothing when there are no entries. */
+function actionsMenu(items) {
+  if (!items.length) return null;
+  const root = h('details', { class: 'actions-menu' },
+    h('summary', { class: 'ghost small-btn' }, 'Actions'),
+    h('div', { class: 'actions-list', role: 'menu' },
+      items.map((item) => h('button', {
+        class: 'ghost', type: 'button', role: 'menuitem', title: item.title ?? '',
+        onclick: () => { root.open = false; item.run(); },
+      }, item.label))));
+  return root;
+}
+
+// Close any open Actions menu when clicking elsewhere.
+document.addEventListener('pointerdown', (e) => {
+  for (const m of document.querySelectorAll('.actions-menu[open]')) if (!m.contains(e.target)) m.open = false;
+});
 
 async function taskAction(task, action) {
   if (action === 'cancel' && !confirm(`Cancel "${task.title}"? Agents still working will stop.`)) return;
