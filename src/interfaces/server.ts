@@ -23,6 +23,7 @@ import { chatRoutes } from './http/routes/chat.ts';
 import { knowledgeRoutes } from './http/routes/knowledge.ts';
 import { projectRoutes } from './http/routes/projects.ts';
 import { stateRoutes } from './http/routes/state.ts';
+import { telemetryRoutes } from './http/routes/telemetry.ts';
 import { staticRoutes } from './http/routes/static.ts';
 import { taskChatRoutes } from './http/routes/task-chat.ts';
 import { taskRoutes } from './http/routes/tasks.ts';
@@ -86,6 +87,7 @@ const routes = [
   ...gmailRoutes(ctx),
   ...billingRoutes(ctx),
   ...claudeUsageRoutes(ctx),
+  ...telemetryRoutes(ctx),
   ...chatRoutes(ctx),
   ...taskRoutes(ctx),
   ...taskChatRoutes(ctx),

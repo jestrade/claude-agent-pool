@@ -191,6 +191,15 @@
             >
               Claude usage
             </button>
+            <button
+              type="button"
+              class="main-tab"
+              id="tab-telemetry"
+              data-tab="telemetry"
+              aria-controls="panel-telemetry"
+            >
+              Telemetry
+            </button>
           </div>
         </nav>
         <div
@@ -254,6 +263,15 @@
           hidden
         >
           <div class="usage" id="claude-usage"></div>
+        </div>
+        <div
+          class="panel"
+          id="panel-telemetry"
+          role="region"
+          aria-labelledby="tab-telemetry"
+          hidden
+        >
+          <div class="usage telemetry" id="telemetry"></div>
         </div>
       </section>
     </main>

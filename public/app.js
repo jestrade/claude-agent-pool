@@ -809,7 +809,6 @@ function renderDocument() {
         actionsMenu([
           ...(markdown !== null ? documentExportItems(markdown, entry?.title ?? file) : []),
           ...(project && entry ? knowledgeItems(project, entry, () => $('knowledge-dialog').close()) : []),
-          { label: 'Close', run: () => $('knowledge-dialog').close() },
         ]))),
     h('div', { class: 'doc-scroll' }, article),
     openDoc.chatOpen ? h('section', { class: 'doc-chat', id: 'doc-chat' }) : null,
@@ -1246,9 +1245,229 @@ function renderUsage() {
       `Read from the Claude Code transcripts on this machine, priced by Claude Code. A session counts on the day it started, and its sub-agents are included.${d.skipped ? ` ${d.skipped} transcript${d.skipped === 1 ? ' has' : 's have'} no cost data and ${d.skipped === 1 ? 'is' : 'are'} left out.` : ''}`));
 }
 
+// ── Telemetry ───────────────────────────────────────────────────────────────
+
+const localIso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return localIso(d); };
+
+/** `preset` is a number of days, 'all' or 'custom'; the dates are only read when it is custom. */
+const telemetry = { loaded: false, loading: false, preset: '30', from: daysAgo(29), to: localIso(new Date()), data: null, error: null };
+
+function telemetryQuery() {
+  if (telemetry.preset === 'all') return '';
+  if (telemetry.preset === 'custom') return `?from=${telemetry.from}&to=${telemetry.to}`;
+  return `?from=${daysAgo(Number(telemetry.preset) - 1)}&to=${localIso(new Date())}`;
+}
+
+async function loadTelemetry(force = false) {
+  if (telemetry.loading || (telemetry.loaded && !force)) return;
+  if (telemetry.preset === 'custom' && (!telemetry.from || !telemetry.to || telemetry.from > telemetry.to)) {
+    telemetry.error = 'Pick a start date that is not after the end date.';
+    return renderTelemetry();
+  }
+  telemetry.loading = true;
+  telemetry.error = null;
+  renderTelemetry();
+  try {
+    const res = await fetch(`/api/telemetry${telemetryQuery()}`);
+    telemetry.data = await res.json();
+    telemetry.loaded = res.ok;
+    telemetry.error = res.ok ? null : telemetry.data.error || 'Could not load the telemetry.';
+  } catch {
+    telemetry.error = 'Could not reach the server.';
+  }
+  telemetry.loading = false;
+  renderTelemetry();
+}
+
+const percent = (n) => `${Math.round(n * 100)}%`;
+function duration(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 1) return ms > 0 ? '<1 min' : '0 min';
+  if (min < 60) return `${min} min`;
+  const hours = min / 60;
+  return hours < 48 ? `${hours.toFixed(1)} h` : `${(hours / 24).toFixed(1)} d`;
+}
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const KIND_LABEL = { code: 'Code (pull request)', dashboard: 'Dashboard', advisory: 'Advisory document' };
+const STATUS_ORDER = [['done', 'Completed', '--u3'], ['failed', 'Failed', '--u8'], ['active', 'Active', '--u1'], ['cancelled', 'Cancelled', '--u-other'], ['interrupted', 'Interrupted', '--u4']];
+
+/** Tasks per day: created, completed and failed side by side. */
+function telemetryDayChart(days, width) {
+  const series = [['created', 'Created', '--u1'], ['done', 'Completed', '--u3'], ['failed', 'Failed', '--u8']];
+  const H = 210, left = 34, right = 8, top = 16, bottom = 24;
+  const W = Math.max(320, width), plotW = W - left - right, plotH = H - top - bottom;
+  const peak = Math.max(...days.map((d) => Math.max(d.created, d.done, d.failed)), 1);
+  const step = Math.max(1, Math.ceil(niceStep(peak / 4)));
+  const max = Math.ceil(peak / step) * step;
+  const y = (v) => top + plotH - (v / max) * plotH;
+  const slot = plotW / days.length;
+  const barW = Math.max(2, Math.min(10, (slot * 0.8) / 3));
+  const svg = sv('svg', { class: 'usage-svg', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': 'Tasks per day' });
+  for (let v = 0; v <= max; v += step) {
+    svg.append(sv('line', { class: 'usage-grid', x1: left, x2: W - right, y1: y(v), y2: y(v) }),
+      sv('text', { class: 'usage-axis', x: left - 6, y: y(v) + 4, 'text-anchor': 'end' }, v));
+  }
+  const every = Math.ceil(days.length / Math.max(2, Math.floor(plotW / 56)));
+  days.forEach((day, i) => {
+    const cx = left + slot * i + slot / 2;
+    if (i % every === 0) svg.append(sv('text', { class: 'usage-axis', x: cx, y: H - 6, 'text-anchor': 'middle' }, day.day.slice(5)));
+    const g = sv('g', { class: 'usage-col' });
+    series.forEach(([key, , color], k) => {
+      const v = day[key];
+      if (v > 0) g.append(sv('rect', { class: 'usage-seg', x: cx + (k - 1.5) * barW, y: y(v), width: barW - 1, height: y(0) - y(v), rx: 1.5, fill: `var(${color})` }));
+    });
+    const hit = sv('rect', { class: 'usage-hit', x: cx - slot / 2, y: top, width: slot, height: plotH + 2, tabindex: 0, role: 'img',
+      'aria-label': `${day.day}: ${day.created} created, ${day.done} completed, ${day.failed} failed` });
+    hover(hit, day.day, series.map(([key, name, color]) => ({ color: `var(${color})`, value: day[key], name })));
+    g.append(hit);
+    svg.append(g);
+  });
+  return svg;
+}
+
+/** When the agents work: minutes per weekday and hour. Darker is busier; the number is in the tooltip. */
+function occupancyMap(occ, width) {
+  const left = 34, top = 4, bottom = 20, right = 4;
+  const W = Math.max(320, width);
+  const cw = (W - left - right) / 24, ch = 20;
+  const H = top + ch * 7 + bottom;
+  const peak = Math.max(...occ.grid.flat(), 1);
+  const svg = sv('svg', { class: 'usage-svg', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': 'Agent work by weekday and hour' });
+  WEEKDAYS.forEach((name, d) => svg.append(sv('text', { class: 'usage-axis', x: left - 6, y: top + d * ch + ch / 2 + 4, 'text-anchor': 'end' }, name)));
+  for (let hr = 0; hr < 24; hr += 3) svg.append(sv('text', { class: 'usage-axis', x: left + hr * cw + cw / 2, y: H - 6, 'text-anchor': 'middle' }, String(hr).padStart(2, '0')));
+  occ.grid.forEach((row, d) => row.forEach((mins, hr) => {
+    const cell = sv('rect', { class: 'heat-cell', x: left + hr * cw + 1, y: top + d * ch + 1, width: cw - 2, height: ch - 2, rx: 3, tabindex: 0, role: 'img',
+      fill: mins > 0 ? 'var(--u1)' : 'var(--line)', 'fill-opacity': mins > 0 ? 0.18 + 0.82 * (mins / peak) : 0.5,
+      'aria-label': `${WEEKDAYS[d]} ${String(hr).padStart(2, '0')}:00, ${Math.round(mins)} minutes of work` });
+    hover(cell, `${WEEKDAYS[d]} ${String(hr).padStart(2, '0')}:00–${String((hr + 1) % 24).padStart(2, '0')}:00`,
+      [{ color: 'var(--u1)', value: duration(mins * 60000), name: 'of agent work' }]);
+    svg.append(cell);
+  }));
+  return svg;
+}
+
+/** Horizontal bars, one row per item, with the value at the end. */
+function simpleBars(rows, color) {
+  const max = Math.max(...rows.map((r) => r.value), 1);
+  return h('div', { class: 'usage-bars' }, rows.map((r) => h('div', { class: 'usage-bar-row' },
+    h('span', { class: 'usage-bar-name', title: r.title ?? r.name }, r.name),
+    h('div', { class: 'usage-bar-lane' },
+      h('div', { class: 'usage-bar-track', style: `width:${(r.value / max) * 100}%` },
+        h('span', { class: 'usage-bar-seg last', style: `flex:1;background:var(${color})` })),
+      h('span', { class: 'usage-bar-value' }, r.label ?? r.value)))));
+}
+
+function renderTelemetry() {
+  const root = $('telemetry');
+  const custom = telemetry.preset === 'custom';
+  const dateInput = (key, label) => h('label', {}, `${label} `, h('input', {
+    type: 'date', value: telemetry[key], disabled: telemetry.loading, 'aria-label': label,
+    onchange: (e) => { telemetry[key] = e.target.value; loadTelemetry(true); },
+  }));
+  const controls = h('div', { class: 'billing-controls' },
+    h('label', {}, 'Period ',
+      h('select', {
+        'aria-label': 'Period to show', disabled: telemetry.loading,
+        onchange: (e) => { telemetry.preset = e.target.value; loadTelemetry(true); },
+      }, [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['all', 'All time'], ['custom', 'Custom range']]
+        .map(([v, t]) => h('option', { value: v, selected: v === telemetry.preset }, t)))),
+    custom ? dateInput('from', 'From') : null,
+    custom ? dateInput('to', 'To') : null,
+    h('button', { class: 'ghost small-btn', type: 'button', disabled: telemetry.loading, onclick: () => loadTelemetry(true) }, telemetry.loading ? 'Loading…' : 'Refresh'));
+
+  if (telemetry.error) return root.replaceChildren(controls, h('div', { class: 'form-error', role: 'alert' }, telemetry.error));
+  if (!telemetry.data) return root.replaceChildren(controls, h('div', { class: 'empty' }, 'Loading…'));
+  const d = telemetry.data;
+  const t = d.totals;
+  const knowledgeDocs = d.deliverables.knowledgeTotal;
+  if (!t.tasks && !knowledgeDocs) return root.replaceChildren(controls, h('div', { class: 'empty' }, 'No tasks or documents in this period.'));
+
+  const tiles = h('div', { class: 'usage-tiles' },
+    usageTile('Tasks', String(t.tasks), `${t.byStatus.active} active now`),
+    usageTile('Completed', percent(t.completedRate), `${t.byStatus.done} tasks`),
+    usageTile('Failed', percent(t.failedRate), `${t.byStatus.failed} tasks`),
+    usageTile('Success rate', t.tasks - t.byStatus.active ? percent(t.successRate) : '–', 'of the tasks that ended'),
+    usageTile('Avg time to finish', t.avgDurationMs ? duration(t.avgDurationMs) : '–', 'completed tasks'),
+    usageTile('Agent work time', duration(t.workMs), `${t.reworkRounds} rework rounds`),
+    usageTile('Cost', usd(t.costUsd), `${usd(t.avgCostUsd)} per task`),
+    usageTile('Deliverables', String(d.deliverables.documents + d.deliverables.pullRequests + d.deliverables.dashboards),
+      `${d.deliverables.documents} documents · ${d.deliverables.pullRequests} PRs · ${d.deliverables.dashboards} dashboard${d.deliverables.dashboards === 1 ? '' : 's'}`));
+
+  const insights = d.insights.length
+    ? usageCard('Insights', 'Plain readings of the numbers below', h('ul', { class: 'tel-insights' }, d.insights.map((i) => h('li', {}, i))))
+    : null;
+
+  const width = Math.max(320, (root.clientWidth || 720) - 28);
+  const statusRows = STATUS_ORDER.filter(([k]) => t.byStatus[k] > 0);
+  const statusBar = h('div', { class: 'usage-share-bar', role: 'img', 'aria-label': 'Tasks by status' }, statusRows.map(([k, name, color]) => {
+    const n = t.byStatus[k];
+    const block = h('div', { class: 'usage-block', tabindex: 0, style: `flex:${n} 1 0;background:var(${color});color:var(${color}-ink)`,
+      'aria-label': `${name}: ${n}` }, (n / t.tasks) * width >= 48 ? percent(n / t.tasks) : null);
+    hover(block, name, [{ color: `var(${color})`, value: n, name: `${percent(n / t.tasks)} of the tasks` }]);
+    return block;
+  }));
+  const statusLegend = h('ul', { class: 'usage-legend' }, statusRows.map(([k, name, color]) =>
+    h('li', {}, h('span', { class: 'usage-key', style: `background:var(${color})` }), `${name} (${t.byStatus[k]})`)));
+
+  const reasons = d.failureReasons.length
+    ? usageCard('Common failure reasons', 'Errors of failed steps, grouped by cause (numbers and paths ignored)',
+      h('div', { class: 'tel-reasons' }, d.failureReasons.map((f) => h('div', { class: 'tel-reason', title: f.example },
+        h('div', { class: 'tel-reason-head' }, h('strong', {}, `${f.count}×`), h('span', {}, f.reason)),
+        h('div', { class: 'kb-path' }, `Roles: ${f.roles.join(', ')}`)))))
+    : usageCard('Common failure reasons', null, h('p', { class: 'kb-path' }, 'No failures in this period.'));
+
+  const occ = d.occupancy;
+  const occNote = occ.busiestDay === null ? 'No finished agent work in this period.'
+    : `Busiest: ${WEEKDAYS[occ.busiestDay]} and ${String(occ.busiestHour).padStart(2, '0')}:00. Darker cells mean more agent minutes; local time.`;
+
+  const num = (label) => h('th', { scope: 'col', class: 'num' }, label);
+  const kinds = h('table', { class: 'billing-table' },
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Task type'), num('Tasks'), num('Completed'), num('Failed'))),
+    h('tbody', {}, d.byKind.map((k) => h('tr', {}, h('th', { scope: 'row' }, KIND_LABEL[k.kind]),
+      h('td', { class: 'num' }, k.tasks), h('td', { class: 'num' }, k.done), h('td', { class: 'num' }, k.failed)))));
+  const roles = h('table', { class: 'billing-table' },
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Agent role'), num('Steps'), num('Failed'), num('Work time'), num('Cost'))),
+    h('tbody', {}, d.byRole.map((r) => h('tr', {}, h('th', { scope: 'row' }, r.role),
+      h('td', { class: 'num' }, r.steps), h('td', { class: 'num' }, r.failed), h('td', { class: 'num' }, duration(r.workMs)), h('td', { class: 'num' }, usd(r.costUsd))))));
+  const docs = d.deliverables.knowledge.length
+    ? h('table', { class: 'billing-table' },
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Knowledge base project'), num('Documents'), num('Archived'))),
+      h('tbody', {}, d.deliverables.knowledge.map((p) => h('tr', {}, h('th', { scope: 'row' }, p.project),
+        h('td', { class: 'num' }, p.documents), h('td', { class: 'num' }, p.archived)))))
+    : null;
+
+  root.replaceChildren(controls, tiles, insights,
+    h('div', { class: 'usage-charts' },
+      usageCard('Tasks per day', 'Created, completed and failed; a task counts as completed or failed on the day it ended',
+        h('ul', { class: 'usage-legend' }, [['Created', '--u1'], ['Completed', '--u3'], ['Failed', '--u8']]
+          .map(([n, c]) => h('li', {}, h('span', { class: 'usage-key', style: `background:var(${c})` }), n))),
+        d.byDay.length ? telemetryDayChart(fillTelemetryDays(d.byDay), width) : h('p', { class: 'kb-path' }, 'No tasks in this period.')),
+      usageCard('Tasks by status', null, statusBar, statusLegend),
+      reasons,
+      usageCard('When agents are busy', occNote, occupancyMap(occ, width))),
+    usageTip,
+    h('h3', { class: 'usage-h' }, 'Deliverables by task type'), h('div', { class: 'billing-scroll' }, kinds),
+    h('h3', { class: 'usage-h' }, 'By agent role'), h('div', { class: 'billing-scroll' }, roles),
+    docs ? [h('h3', { class: 'usage-h' }, 'Documents in the knowledge base'), h('div', { class: 'billing-scroll' }, docs)] : null,
+    h('p', { class: 'kb-path' }, 'Tasks count on the day they were created. Work time is the time steps spent running; cost is what the agents reported.'));
+}
+
+/** Every calendar day in the span, so quiet days show as gaps. */
+function fillTelemetryDays(days) {
+  const byDay = new Map(days.map((x) => [x.day, x]));
+  const [y, m, dd] = days[0].day.split('-').map(Number);
+  const out = [];
+  for (let at = new Date(y, m - 1, dd); ; at.setDate(at.getDate() + 1)) {
+    const key = localIso(at);
+    out.push(byDay.get(key) ?? { day: key, created: 0, done: 0, failed: 0 });
+    if (key >= days.at(-1).day) return out;
+  }
+}
+
 // ── Board tabs ──────────────────────────────────────────────────────────────
 
-const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge', 'billing', 'claude-usage'];
+const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge', 'billing', 'claude-usage', 'telemetry'];
 
 const navToggle = $('nav-toggle');
 const navMenu = $('main-tabs');
@@ -1270,6 +1489,7 @@ function showTab(name) {
   }
   if (name === 'billing') loadBilling();
   if (name === 'claude-usage') loadUsage();
+  if (name === 'telemetry') loadTelemetry(true);
 }
 
 const currentItem = () => navItems.find((t) => t.classList.contains('on')) || navItems[0];

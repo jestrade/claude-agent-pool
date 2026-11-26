@@ -424,6 +424,14 @@ input:disabled { opacity: .6; cursor: not-allowed; }
 .usage-tip-row strong { font-variant-numeric: tabular-nums; }
 .usage-tip-row span:last-child { color: var(--muted); }
 
+/* Telemetry (reuses the usage palette, tiles, cards and charts) */
+.tel-insights { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.tel-reasons { display: grid; gap: 8px; }
+.tel-reason-head { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
+.tel-reason-head strong { font-variant-numeric: tabular-nums; min-width: 2.5em; }
+.heat-cell { outline: none; }
+.heat-cell:hover, .heat-cell:focus-visible { stroke: var(--text); stroke-width: 1; }
+
 /* Knowledge base */
 .kb-project { margin: 6px 0 10px; }
 .kb-project > summary { cursor: pointer; padding: 4px 0; }
