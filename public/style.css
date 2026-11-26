@@ -185,7 +185,7 @@ img.avatar[src] { background: none; }
 .s-awaiting_approval { border-left-color: var(--approval); }
 .s-awaiting_approval .badge, .badge.s-awaiting_approval { color: var(--approval); }
 .badge.s-done { color: var(--done); }
-.badge.s-failed { color: var(--failed); }
+.badge.s-failed { background: var(--failed); color: var(--on-accent); }
 .badge.s-active { color: var(--running); }
 
 .task { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; }
