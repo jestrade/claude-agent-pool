@@ -330,12 +330,20 @@ function actionsMenu(items) {
   const root = h('details', { class: 'actions-menu' },
     h('summary', { class: 'ghost small-btn' }, 'Actions'),
     h('div', { class: 'actions-list', role: 'menu' },
-      items.map((item) => h('button', {
-        class: 'ghost', type: 'button', role: 'menuitem', title: item.title ?? '',
-        onclick: () => { root.open = false; item.run(); },
-      }, item.label))));
+      items.map((item) => {
+        const button = h('button', { class: item.danger ? 'ghost danger' : 'ghost', type: 'button', role: 'menuitem', title: item.title ?? '' }, item.label);
+        // An item that shows feedback in its own label (keepOpen) leaves the menu open until it calls closeMenuOf.
+        button.addEventListener('click', () => {
+          if (!item.keepOpen) root.open = false;
+          item.run(button);
+        });
+        return button;
+      })));
   return root;
 }
+
+/** Closes the Actions menu a menu item belongs to. */
+const closeMenuOf = (button) => { const menu = button.closest('details'); if (menu) menu.open = false; };
 
 // Close any open Actions menu when clicking elsewhere.
 document.addEventListener('pointerdown', (e) => {
@@ -522,7 +530,8 @@ function renderTaskChat() {
   });
   const box = h('div', { class: 'task-thread' },
     thread.items.length ? thread.items.map(bubble) : h('div', { class: 'empty' }, 'Ask why it failed or what to do next. The Director can rewrite the specification once you agree; you decide how to continue with the buttons below.'));
-  $('task-chat-body').replaceChildren(
+  // replaceChildren renders a null argument as the text "null", so absent parts are dropped first.
+  $('task-chat-body').replaceChildren(...[
     h('div', { class: 'detail-head' },
       h('h3', {}, `Director · ${task.title}`),
       h('button', { class: 'ghost', type: 'button', onclick: () => $('task-chat-dialog').close() }, 'Close')),
@@ -534,7 +543,7 @@ function renderTaskChat() {
       h('button', { type: 'button', disabled: !canTalk, onclick: send }, 'Send')),
     h('div', { class: 'task-chat-actions' },
       h('button', { class: 'ghost', type: 'button', disabled: !canTalk, title: 'Send it back to the right agent, using the failure comments', onclick: () => decide('reprocess') }, 'Reprocess'),
-      h('button', { class: 'ghost', type: 'button', disabled: !canTalk, onclick: () => decide('resume') }, 'Resume')));
+      h('button', { class: 'ghost', type: 'button', disabled: !canTalk, onclick: () => decide('resume') }, 'Resume'))].filter(Boolean));
   box.scrollTop = box.scrollHeight;
 }
 
@@ -542,6 +551,7 @@ function renderTaskChat() {
 function changeThread(taskId, change) {
   change(threadOf(taskId));
   if (openChatTaskId === taskId && $('task-chat-dialog').open) renderTaskChat();
+  if (openDoc?.chatOpen && docThreadKey(openDoc) === taskId) renderDocumentChat();
 }
 
 $('detail').addEventListener('close', () => { openStepId = null; });
@@ -608,8 +618,11 @@ async function loadKnowledge() {
   renderKnowledge();
 }
 
-/** Archive / Restore and Delete for a document. Delete asks for a second click, in place, before it removes anything. */
-function knowledgeButtons(project, entry, onDone = () => {}) {
+/**
+ * Archive / Restore and Delete for a document, as menu entries. Delete asks for a second click, in place, before it
+ * removes anything: `run` receives the button so it can show "Confirm delete" on it.
+ */
+function knowledgeItems(project, entry, onDone = () => {}) {
   const run = async (action) => {
     try {
       knowledge = (await post(`/api/knowledge/${encodeURIComponent(project.key)}/${encodeURIComponent(entry.file)}/${action}`, {})).projects;
@@ -619,28 +632,40 @@ function knowledgeButtons(project, entry, onDone = () => {}) {
       alert(err.message);
     }
   };
-  const del = h('button', { class: 'danger small-btn', type: 'button', title: 'Delete this document for good' }, 'Delete');
   let armed = null;
-  del.addEventListener('click', () => {
-    if (armed) {
-      clearTimeout(armed);
-      run('delete');
-      return;
-    }
-    del.textContent = 'Confirm delete';
-    armed = setTimeout(() => {
-      armed = null;
-      del.textContent = 'Delete';
-    }, 4000);
-  });
   return [
-    h('button', {
-      class: 'ghost small-btn', type: 'button',
+    {
+      label: entry.archived ? 'Restore' : 'Archive',
       title: entry.archived ? 'Bring it back to the project' : 'Hide it and stop sharing it with the agents',
-      onclick: () => run(entry.archived ? 'restore' : 'archive'),
-    }, entry.archived ? 'Restore' : 'Archive'),
-    del,
+      run: () => run(entry.archived ? 'restore' : 'archive'),
+    },
+    {
+      label: 'Delete', title: 'Delete this document for good', danger: true, keepOpen: true,
+      run(button) {
+        if (armed) {
+          clearTimeout(armed);
+          armed = null;
+          run('delete');
+          return;
+        }
+        button.textContent = 'Confirm delete';
+        armed = setTimeout(() => {
+          armed = null;
+          button.textContent = 'Delete';
+          closeMenuOf(button);
+        }, 4000);
+      },
+    },
   ];
+}
+
+/** The same entries as plain buttons, for the document lists. */
+function knowledgeButtons(project, entry, onDone = () => {}) {
+  return knowledgeItems(project, entry, onDone).map((item) => {
+    const button = h('button', { class: `${item.danger ? 'danger' : 'ghost'} small-btn`, type: 'button', title: item.title }, item.label);
+    button.addEventListener('click', () => item.run(button));
+    return button;
+  });
 }
 
 function renderKnowledgeEntry(project, entry) {
@@ -681,31 +706,188 @@ function renderKnowledge() {
   );
 }
 
-async function openKnowledge(ref) {
-  const [key, file] = ref.split('/');
-  const body = $('knowledge-body');
-  body.replaceChildren(h('div', { class: 'empty' }, 'Loading…'));
-  if (!$('knowledge-dialog').open) $('knowledge-dialog').showModal();
-  let markdown = null;
+/** Copy, export and hand-off actions for an open document, as menu entries. Everything runs in the browser; nothing is uploaded. */
+function documentExportItems(markdown, title) {
+  // The result is shown on the entry itself for two seconds, then the menu closes.
+  const flash = (button, text) => {
+    const original = button.textContent;
+    button.textContent = text;
+    setTimeout(() => { button.textContent = original; closeMenuOf(button); }, 2000);
+  };
+  const html = () => renderMarkdown(markdown);
+
+  return [
+    {
+      label: 'Open in Docs', title: 'Copies the formatted document, then opens a new Google Doc: paste it with Cmd/Ctrl+V', keepOpen: true,
+      async run(button) {
+        // Google Docs has no import-by-URL, so the formatted text goes on the clipboard and the new doc is opened for pasting.
+        const win = window.open('https://docs.new', '_blank', 'noopener');
+        try {
+          const body = html();
+          await navigator.clipboard.write([new ClipboardItem({
+            'text/html': new Blob([body], { type: 'text/html' }),
+            'text/plain': new Blob([markdown], { type: 'text/plain' }),
+          })]);
+          flash(button, 'Copied: paste in Docs');
+        } catch {
+          flash(button, win ? 'Open, then paste .md' : 'Pop-up blocked');
+        }
+      },
+    },
+    {
+      label: 'Download PDF', title: 'Print dialog: choose "Save as PDF"',
+      run() {
+        const frame = document.createElement('iframe');
+        frame.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
+        frame.srcdoc = `<!doctype html><meta charset="utf-8"><title>${title.replace(/[<&]/g, ' ')}</title>
+          <style>body{font:12pt/1.5 system-ui,sans-serif;max-width:46em;margin:0 auto;color:#111}
+          pre,code{font-family:ui-monospace,monospace;font-size:10pt}pre{white-space:pre-wrap;background:#f4f4f4;padding:8px}
+          table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:4px 8px}</style>${html()}`;
+        frame.onload = () => {
+          frame.contentWindow.focus();
+          frame.contentWindow.print();
+          setTimeout(() => frame.remove(), 60000);
+        };
+        document.body.append(frame);
+      },
+    },
+    {
+      label: 'Copy .md', title: 'Copy the document as Markdown', keepOpen: true,
+      async run(button) {
+        try {
+          await navigator.clipboard.writeText(markdown);
+          flash(button, 'Copied');
+        } catch {
+          flash(button, 'Copy failed');
+        }
+      },
+    },
+  ];
+}
+
+/** The document open in the knowledge dialog: its place, text and whether the chat with the Director is shown. */
+let openDoc = null;
+
+/** The key of a document's conversation: the server keys threads of documents like this. */
+const docThreadKey = (doc) => `doc:${doc.key}/${doc.file}`;
+
+async function loadDocument(key, file) {
   try {
     const res = await fetch(`/api/knowledge/${encodeURIComponent(key)}/${encodeURIComponent(file)}`);
-    if (res.ok) markdown = (await res.json()).markdown;
-  } catch { /* shown below */ }
+    if (res.ok) return (await res.json()).markdown;
+  } catch { /* the caller shows it */ }
+  return null;
+}
+
+async function openKnowledge(ref) {
+  const [key, file] = ref.split('/');
+  $('knowledge-body').replaceChildren(h('div', { class: 'empty' }, 'Loading…'));
+  if (!$('knowledge-dialog').open) $('knowledge-dialog').showModal();
+  openDoc = { key, file, markdown: await loadDocument(key, file), chatOpen: false, input: null };
+  renderDocument();
+}
+
+function renderDocument() {
+  if (!openDoc) return;
+  const { key, file, markdown } = openDoc;
   const project = knowledge.find((p) => p.key === key);
   const entry = project?.entries.find((e) => e.file === file);
   const article = h('article', { class: 'markdown' });
   // The renderer escapes the text and emits only its own tags.
   if (markdown === null) article.textContent = 'This document could not be loaded.';
   else article.innerHTML = renderMarkdown(markdown);
-  body.replaceChildren(
+  $('knowledge-body').classList.toggle('with-chat', openDoc.chatOpen);
+  $('knowledge-body').replaceChildren(...[
     h('div', { class: 'detail-head' },
       h('div', { class: 'kb-label' }, project ? `${project.name} · ${file.slice(0, 10)}${entry?.archived ? ' · archived' : ''}` : file),
       h('div', { class: 'kb-actions' },
-        project && entry ? knowledgeButtons(project, entry, () => $('knowledge-dialog').close()) : null,
-        h('button', { class: 'ghost small-btn', type: 'button', onclick: () => $('knowledge-dialog').close() }, 'Close'))),
-    article,
-  );
+        markdown !== null ? h('button', {
+          class: openDoc.chatOpen ? 'small-btn' : 'ghost small-btn', type: 'button',
+          title: 'Talk it over with the Director and change the document if needed',
+          onclick: toggleDocumentChat,
+        }, 'Chat with Director') : null,
+        actionsMenu([
+          ...(markdown !== null ? documentExportItems(markdown, entry?.title ?? file) : []),
+          ...(project && entry ? knowledgeItems(project, entry, () => $('knowledge-dialog').close()) : []),
+          { label: 'Close', run: () => $('knowledge-dialog').close() },
+        ]))),
+    h('div', { class: 'doc-scroll' }, article),
+    openDoc.chatOpen ? h('section', { class: 'doc-chat', id: 'doc-chat' }) : null,
+  ].filter(Boolean));
+  if (openDoc.chatOpen) renderDocumentChat();
 }
+
+async function toggleDocumentChat() {
+  if (openDoc.chatOpen) {
+    openDoc.chatOpen = false;
+    renderDocument();
+    return;
+  }
+  const { key, file } = openDoc;
+  try {
+    const res = await fetch(`/api/knowledge/${encodeURIComponent(key)}/${encodeURIComponent(file)}/chat`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    threadOf(docThreadKey(openDoc)).items = data.messages.map((message) => ({ message }));
+  } catch (err) {
+    alert(err.message);
+    return;
+  }
+  openDoc.chatOpen = true;
+  renderDocument();
+}
+
+/** The conversation with the Director about the open document. The text box is kept between redraws so typing is not lost. */
+function renderDocumentChat() {
+  const panel = $('doc-chat');
+  if (!panel || !openDoc) return;
+  const thread = threadOf(docThreadKey(openDoc));
+  const { key, file } = openDoc;
+  if (!openDoc.input) {
+    const input = h('textarea', { rows: 2, placeholder: 'Ask about this document, or tell the Director what to change' });
+    const send = async () => {
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      try {
+        await post(`/api/knowledge/${encodeURIComponent(key)}/${encodeURIComponent(file)}/chat`, { text });
+      } catch (err) {
+        input.value = text;
+        alert(err.message);
+      }
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+    });
+    openDoc.input = input;
+    openDoc.send = send;
+  }
+  const bubble = ({ message, note }) => note
+    ? h('div', { class: 'msg note' }, note)
+    : message.from === 'director'
+      ? h('div', { class: 'msg-row' }, avatar(profileOf('director').avatar, 20), h('div', { class: 'msg director' }, message.text))
+      : h('div', { class: 'msg user' }, message.text);
+  const box = h('div', { class: 'task-thread' },
+    thread.items.length ? thread.items.map(bubble) : h('div', { class: 'empty' }, 'Ask about the goals and decisions, or ask for a change. The Director rewrites the document once you agree.'));
+  panel.replaceChildren(...[
+    box,
+    thread.busy ? h('div', { class: 'detail-meta' }, 'The Director is answering…') : null,
+    h('div', { class: 'task-chat-form' }, openDoc.input, h('button', { type: 'button', onclick: openDoc.send }, 'Send')),
+  ].filter(Boolean));
+  box.scrollTop = box.scrollHeight;
+}
+
+/** The Director rewrote the open document: show the new text and refresh the lists built from it. */
+async function documentUpdated(key, file) {
+  loadKnowledge();
+  if (!openDoc || openDoc.key !== key || openDoc.file !== file) return;
+  const markdown = await loadDocument(key, file);
+  if (markdown === null || !openDoc) return;
+  openDoc.markdown = markdown;
+  renderDocument();
+}
+
+$('knowledge-dialog').addEventListener('close', () => { openDoc = null; });
 
 // ── Billing ─────────────────────────────────────────────────────────────────
 
@@ -1068,33 +1250,53 @@ function renderUsage() {
 
 const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge', 'billing', 'claude-usage'];
 
-function showTab(name, focus = false) {
+const navToggle = $('nav-toggle');
+const navMenu = $('main-tabs');
+const navItems = BOARD_TABS.map((id) => $(`tab-${id}`));
+
+function setMenuOpen(open, focusItem = null) {
+  navMenu.hidden = !open;
+  navToggle.setAttribute('aria-expanded', String(open));
+  if (open && focusItem) focusItem.focus();
+}
+
+function showTab(name) {
   for (const id of BOARD_TABS) {
     const on = id === name;
     const tab = $(`tab-${id}`);
     tab.classList.toggle('on', on);
-    tab.setAttribute('aria-selected', String(on));
-    tab.tabIndex = on ? 0 : -1;
+    if (on) { tab.setAttribute('aria-current', 'page'); $('nav-current').textContent = tab.firstChild.textContent.trim(); } else tab.removeAttribute('aria-current');
     $(`panel-${id}`).hidden = !on;
-    if (on && focus) tab.focus();
   }
   if (name === 'billing') loadBilling();
   if (name === 'claude-usage') loadUsage();
-  try { localStorage.setItem('board-tab', name); } catch { /* no storage */ }
 }
 
+const currentItem = () => navItems.find((t) => t.classList.contains('on')) || navItems[0];
+
+navToggle.addEventListener('click', () => setMenuOpen(navMenu.hidden));
+navToggle.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); setMenuOpen(true, currentItem()); }
+});
 for (const id of BOARD_TABS) {
-  $(`tab-${id}`).addEventListener('click', () => showTab(id));
-  $(`tab-${id}`).addEventListener('keydown', (e) => {
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (!step) return;
-    e.preventDefault();
-    showTab(BOARD_TABS[(BOARD_TABS.indexOf(id) + step + BOARD_TABS.length) % BOARD_TABS.length], true);
-  });
+  $(`tab-${id}`).addEventListener('click', () => { showTab(id); setMenuOpen(false); navToggle.focus(); });
 }
-let savedTab = 'tasks';
-try { savedTab = localStorage.getItem('board-tab') || savedTab; } catch { /* no storage */ }
-showTab(BOARD_TABS.includes(savedTab) ? savedTab : 'tasks');
+navMenu.addEventListener('keydown', (e) => {
+  const i = navItems.indexOf(document.activeElement);
+  const target = { ArrowDown: navItems[(i + 1) % navItems.length], ArrowUp: navItems[(i - 1 + navItems.length) % navItems.length],
+    Home: navItems[0], End: navItems[navItems.length - 1] }[e.key];
+  if (target) { e.preventDefault(); target.focus(); }
+});
+$('main-nav').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !navMenu.hidden) { setMenuOpen(false); navToggle.focus(); }
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!navMenu.hidden && !$('main-nav').contains(e.target)) setMenuOpen(false);
+});
+$('main-nav').addEventListener('focusout', (e) => {
+  if (!navMenu.hidden && e.relatedTarget && !$('main-nav').contains(e.relatedTarget)) setMenuOpen(false);
+});
+showTab('tasks');
 
 // ── Chat ────────────────────────────────────────────────────────────────────
 
@@ -1843,6 +2045,8 @@ function connect() {
       changeThread(ev.message.taskId, (thread) => {
         if (!thread.items.some((i) => i.message?.id === ev.message.id)) thread.items.push({ message: ev.message });
       });
+    } else if (ev.type === 'document-updated') {
+      documentUpdated(ev.key, ev.file);
     } else if (ev.type === 'chat-removed') {
       changeThread(ev.taskId, (thread) => { thread.items = thread.items.filter((i) => i.message?.id !== ev.id); });
     } else if (ev.type === 'task-chat-note') {

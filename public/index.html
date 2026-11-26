@@ -1,115 +1,291 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Agent Pool</title>
-  <link rel="stylesheet" href="/style.css">
-  <script src="/theme.js"></script>
-</head>
-<body>
-  <header class="top">
-    <h1>Agent Pool</h1>
-    <div class="meters" id="meters"></div>
-    <button type="button" class="ghost small" id="theme-toggle">Theme: auto</button>
-    <button type="button" class="ghost small" id="whatsapp-open" aria-label="WhatsApp notifications settings">WhatsApp</button>
-    <button type="button" class="ghost small" id="gmail-open" aria-label="Gmail notifications settings">Gmail</button>
-    <span class="conn" id="conn" title="Connection to the server"></span>
-  </header>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+    />
+    <title>Agent Pool</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/theme.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <h1>Agent Pool</h1>
+      <div class="meters" id="meters"></div>
+      <button type="button" class="ghost small" id="theme-toggle">
+        Theme: auto
+      </button>
+      <button
+        type="button"
+        class="ghost small"
+        id="whatsapp-open"
+        aria-label="WhatsApp notifications settings"
+      >
+        WhatsApp
+      </button>
+      <button
+        type="button"
+        class="ghost small"
+        id="gmail-open"
+        aria-label="Gmail notifications settings"
+      >
+        Gmail
+      </button>
+      <span class="conn" id="conn" title="Connection to the server"></span>
+    </header>
 
-  <main class="layout">
-    <section class="chat" aria-label="Chat with the Director">
-      <div class="chat-head">
-        <div class="director-head" id="director-head"><h2>Director</h2></div>
-        <span class="typing" id="typing" hidden>typing…</span>
-        <button type="button" class="ghost small" id="clear-chat" title="Delete the conversation with the Director" disabled>Clear chat</button>
-        <button type="button" class="ghost small" id="speak-toggle" aria-pressed="false">Voice: off</button>
-      </div>
-      <div class="messages" id="messages" aria-live="polite"></div>
-      <form class="composer" id="composer">
-        <div class="project-row">
-          <label for="project">Project</label>
-          <select id="project"></select>
-          <button type="button" class="ghost" id="new-project" title="Create a folder with a local git repository">New…</button>
-          <button type="button" class="ghost" id="add-project" title="Add a repository from another folder">Add…</button>
+    <main class="layout">
+      <section class="chat" aria-label="Chat with the Director">
+        <div class="chat-head">
+          <div class="director-head" id="director-head"><h2>Director</h2></div>
+          <span class="typing" id="typing" hidden>typing…</span>
+          <button
+            type="button"
+            class="ghost small"
+            id="clear-chat"
+            title="Delete the conversation with the Director"
+            disabled
+          >
+            Clear chat
+          </button>
+          <button
+            type="button"
+            class="ghost small"
+            id="speak-toggle"
+            aria-pressed="false"
+          >
+            Voice: off
+          </button>
         </div>
-        <textarea id="input" rows="3" placeholder="Describe a task or ask what the team is doing…" required></textarea>
-        <div class="composer-foot">
-          <span class="hint" id="hint" aria-live="polite"></span>
-          <div class="send-row">
-            <select id="dictation-lang" aria-label="Dictation language" title="Language you speak when dictating">
-              <option value="en-US">English</option>
-              <option value="es-ES">Español</option>
-            </select>
-            <button type="button" class="ghost" id="clear-input" title="Clear the message" disabled>Clear</button>
-            <button type="button" class="ghost mic" id="mic" aria-pressed="false">Speak</button>
-            <button type="submit">Send</button>
+        <div class="messages" id="messages" aria-live="polite"></div>
+        <form class="composer" id="composer">
+          <div class="project-row">
+            <label for="project">Project</label>
+            <select id="project"></select>
+            <button
+              type="button"
+              class="ghost"
+              id="new-project"
+              title="Create a folder with a local git repository"
+            >
+              New…
+            </button>
+            <button
+              type="button"
+              class="ghost"
+              id="add-project"
+              title="Add a repository from another folder"
+            >
+              Add…
+            </button>
+          </div>
+          <textarea
+            id="input"
+            rows="3"
+            placeholder="Describe a task or ask what the team is doing…"
+            required
+          ></textarea>
+          <div class="composer-foot">
+            <span class="hint" id="hint" aria-live="polite"></span>
+            <div class="send-row">
+              <select
+                id="dictation-lang"
+                aria-label="Dictation language"
+                title="Language you speak when dictating"
+              >
+                <option value="en-US">English</option>
+                <option value="es-ES">Español</option>
+              </select>
+              <button
+                type="button"
+                class="ghost"
+                id="clear-input"
+                title="Clear the message"
+                disabled
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                class="ghost mic"
+                id="mic"
+                aria-pressed="false"
+              >
+                Speak
+              </button>
+              <button type="submit">Send</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <section class="board">
+        <nav class="main-nav" id="main-nav" aria-label="Board sections">
+          <button
+            type="button"
+            class="ghost nav-toggle"
+            id="nav-toggle"
+            aria-expanded="false"
+            aria-controls="main-tabs"
+            aria-haspopup="true"
+          >
+            <span class="burger" aria-hidden="true"
+              ><span></span><span></span><span></span
+            ></span>
+            <span class="nav-current" id="nav-current">Menu</span>
+          </button>
+          <div class="main-tabs" id="main-tabs" hidden>
+            <button
+              type="button"
+              class="main-tab"
+              id="tab-tasks"
+              data-tab="tasks"
+              aria-controls="panel-tasks"
+            >
+              Tasks <span class="count" id="tasks-count"></span>
+            </button>
+            <button
+              type="button"
+              class="main-tab"
+              id="tab-agents"
+              data-tab="agents"
+              aria-controls="panel-agents"
+            >
+              Agents
+            </button>
+            <button
+              type="button"
+              class="main-tab"
+              id="tab-office"
+              data-tab="office"
+              aria-controls="panel-office"
+            >
+              Office
+            </button>
+            <button
+              type="button"
+              class="main-tab"
+              id="tab-knowledge"
+              data-tab="knowledge"
+              aria-controls="panel-knowledge"
+            >
+              Knowledge <span class="count" id="knowledge-count"></span>
+            </button>
+            <button
+              type="button"
+              class="main-tab"
+              id="tab-billing"
+              data-tab="billing"
+              aria-controls="panel-billing"
+            >
+              Billing
+            </button>
+            <button
+              type="button"
+              class="main-tab"
+              id="tab-claude-usage"
+              data-tab="claude-usage"
+              aria-controls="panel-claude-usage"
+            >
+              Claude usage
+            </button>
+          </div>
+        </nav>
+        <div
+          class="panel"
+          id="panel-office"
+          role="region"
+          aria-labelledby="tab-office"
+          hidden
+        >
+          <div
+            class="tabs office-tabs"
+            id="office-tabs"
+            role="tablist"
+            aria-label="Office rooms"
+          ></div>
+          <div class="office" id="office">
+            <div class="office-scene" id="office-scene"></div>
           </div>
         </div>
-      </form>
-    </section>
-
-    <section class="board">
-      <nav class="main-tabs" id="main-tabs" role="tablist" aria-label="Board sections">
-        <button type="button" class="main-tab" role="tab" id="tab-office" data-tab="office" aria-controls="panel-office">Office</button>
-        <button type="button" class="main-tab" role="tab" id="tab-agents" data-tab="agents" aria-controls="panel-agents">Agents</button>
-        <button type="button" class="main-tab" role="tab" id="tab-tasks" data-tab="tasks" aria-controls="panel-tasks">Tasks <span class="count" id="tasks-count"></span></button>
-        <button type="button" class="main-tab" role="tab" id="tab-knowledge" data-tab="knowledge" aria-controls="panel-knowledge">Knowledge <span class="count" id="knowledge-count"></span></button>
-        <button type="button" class="main-tab" role="tab" id="tab-billing" data-tab="billing" aria-controls="panel-billing">Billing</button>
-        <button type="button" class="main-tab" role="tab" id="tab-claude-usage" data-tab="claude-usage" aria-controls="panel-claude-usage">Claude usage</button>
-      </nav>
-      <div class="panel" id="panel-office" role="tabpanel" aria-labelledby="tab-office" hidden>
-        <div class="tabs office-tabs" id="office-tabs" role="tablist" aria-label="Office rooms"></div>
-        <div class="office" id="office">
-          <div class="office-scene" id="office-scene"></div>
+        <div
+          class="panel"
+          id="panel-agents"
+          role="region"
+          aria-labelledby="tab-agents"
+          hidden
+        >
+          <div class="agents" id="agents"></div>
         </div>
-      </div>
-      <div class="panel" id="panel-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
-        <div class="agents" id="agents"></div>
-      </div>
-      <div class="panel" id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" hidden>
-        <div class="tasks" id="tasks"></div>
-      </div>
-      <div class="panel" id="panel-knowledge" role="tabpanel" aria-labelledby="tab-knowledge" hidden>
-        <div class="knowledge" id="knowledge"></div>
-      </div>
-      <div class="panel" id="panel-billing" role="tabpanel" aria-labelledby="tab-billing" hidden>
-        <div class="billing" id="billing"></div>
-      </div>
-      <div class="panel" id="panel-claude-usage" role="tabpanel" aria-labelledby="tab-claude-usage" hidden>
-        <div class="usage" id="claude-usage"></div>
-      </div>
-    </section>
-  </main>
+        <div
+          class="panel"
+          id="panel-tasks"
+          role="region"
+          aria-labelledby="tab-tasks"
+          hidden
+        >
+          <div class="tasks" id="tasks"></div>
+        </div>
+        <div
+          class="panel"
+          id="panel-knowledge"
+          role="region"
+          aria-labelledby="tab-knowledge"
+          hidden
+        >
+          <div class="knowledge" id="knowledge"></div>
+        </div>
+        <div
+          class="panel"
+          id="panel-billing"
+          role="region"
+          aria-labelledby="tab-billing"
+          hidden
+        >
+          <div class="billing" id="billing"></div>
+        </div>
+        <div
+          class="panel"
+          id="panel-claude-usage"
+          role="region"
+          aria-labelledby="tab-claude-usage"
+          hidden
+        >
+          <div class="usage" id="claude-usage"></div>
+        </div>
+      </section>
+    </main>
 
-  <dialog id="detail">
-    <div id="detail-body"></div>
-  </dialog>
+    <dialog id="detail">
+      <div id="detail-body"></div>
+    </dialog>
 
-  <dialog id="task-chat-dialog">
-    <div id="task-chat-body"></div>
-  </dialog>
+    <dialog id="task-chat-dialog">
+      <div id="task-chat-body"></div>
+    </dialog>
 
-  <dialog id="knowledge-dialog">
-    <div id="knowledge-body"></div>
-  </dialog>
+    <dialog id="knowledge-dialog">
+      <div id="knowledge-body"></div>
+    </dialog>
 
-  <dialog id="project-dialog">
-    <div id="project-body"></div>
-  </dialog>
+    <dialog id="project-dialog">
+      <div id="project-body"></div>
+    </dialog>
 
-  <dialog id="whatsapp-dialog">
-    <div id="whatsapp-body"></div>
-  </dialog>
+    <dialog id="whatsapp-dialog">
+      <div id="whatsapp-body"></div>
+    </dialog>
 
-  <dialog id="gmail-dialog">
-    <div id="gmail-body"></div>
-  </dialog>
+    <dialog id="gmail-dialog">
+      <div id="gmail-body"></div>
+    </dialog>
 
-  <dialog id="profile">
-    <div id="profile-body"></div>
-  </dialog>
+    <dialog id="profile">
+      <div id="profile-body"></div>
+    </dialog>
 
-  <script type="module" src="/app.js"></script>
-</body>
+    <script type="module" src="/app.js"></script>
+  </body>
 </html>

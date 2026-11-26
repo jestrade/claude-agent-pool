@@ -9,6 +9,7 @@ const STATIC: Record<string, [file: string, type: string]> = {
   '/office-rooms.js': ['office-rooms.js', 'text/javascript; charset=utf-8'],
   '/office-dog.js': ['office-dog.js', 'text/javascript; charset=utf-8'],
   '/markdown.js': ['markdown.js', 'text/javascript; charset=utf-8'],
+  '/theme.js': ['theme.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
 };
 
