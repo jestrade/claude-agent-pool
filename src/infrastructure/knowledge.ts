@@ -157,6 +157,14 @@ export function readEntry(root: string, key: string, file: string): string | nul
   return found ? readFileSync(found.path, 'utf8') : null;
 }
 
+/** Replaces the text of an existing document in place (in the project or its archive). False when it is not there. */
+export function writeEntry(root: string, key: string, file: string, markdown: string): boolean {
+  const found = locate(root, key, file);
+  if (!found) return false;
+  writeFileSync(found.path, `${markdown.trim()}\n`);
+  return true;
+}
+
 /** Moves a document to the project's archive (or back): it stays readable but agents no longer receive it. */
 export function setArchived(root: string, key: string, file: string, archived: boolean): boolean {
   const found = locate(root, key, file);

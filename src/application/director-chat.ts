@@ -1,5 +1,6 @@
 import type { ChatMessage } from '../infrastructure/db.ts';
-import { askDirector, type DirectorAction } from './director.ts';
+import { readEntry, writeEntry } from '../infrastructure/knowledge.ts';
+import { askDirector, askDirectorAboutDocument, type DirectorAction } from './director.ts';
 import type { Pool } from './pool/pool.ts';
 
 export const DEFAULT_REJECTION = 'The user asked for it to be redone.';
@@ -8,10 +9,22 @@ export const DEFAULT_REJECTION = 'The user asked for it to be redone.';
 export type ChatEvent =
   | { type: 'chat'; message: ChatMessage }
   | { type: 'director'; busy: boolean; taskId?: string }
-  /** A task conversation message that was not about the task: it is deleted. */
+  /** A message in a task or document conversation that was not about it: it is deleted. */
   | { type: 'chat-removed'; id: number; taskId: string }
-  /** A line shown in a task conversation only; it is not kept. */
-  | { type: 'task-chat-note'; taskId: string; text: string };
+  /** A line shown in a task or document conversation only; it is not kept. */
+  | { type: 'task-chat-note'; taskId: string; text: string }
+  /** The Director rewrote an approved document. */
+  | { type: 'document-updated'; key: string; file: string };
+
+/**
+ * The thread key of a document conversation. Threads are keyed by the `taskId` field
+ * of the chat, so the key carries a prefix no task id can have and never mixes with one.
+ */
+export const documentThread = (key: string, file: string) => `doc:${key}/${file}`;
+
+/** What the user is told when a message in a document conversation is not about the document. */
+export const documentChatNote = (title: string) =>
+  `We're talking about the document "${title}". Ask me about it, or close the chat.`;
 
 /** What the user is told when a message in a task conversation is not about the task. */
 export const taskChatNote = (title: string) =>
@@ -25,6 +38,8 @@ export interface DirectorChat {
    * `taskId` the message belongs to that task's conversation, where the Director advises and can rewrite the specification.
    */
   send(text: string, activeProject: string | null, taskId?: string): void;
+  /** Handles a user message in the conversation about one approved document, where the Director can rewrite it. */
+  sendAboutDocument(text: string, key: string, file: string): void;
 }
 
 export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => void): DirectorChat {
@@ -62,6 +77,30 @@ export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => vo
     say('director', reply.text || 'I have nothing to add.', taskId);
   }
 
+  /** The Director's answer in a document conversation: advice, or a rewrite once the user agreed. */
+  function answerAboutDocument(key: string, file: string, userMessage: ChatMessage, reply: Awaited<ReturnType<typeof askDirector>>): void {
+    const thread = documentThread(key, file);
+    if (reply.action?.type === 'off_topic') {
+      store.removeChat(userMessage.id);
+      publish({ type: 'chat-removed', id: userMessage.id, taskId: thread });
+      publish({ type: 'task-chat-note', taskId: thread, text: documentChatNote(file) });
+      return;
+    }
+    if (reply.action?.type === 'update_document') {
+      let note: string;
+      try {
+        if (!writeEntry(pool.knowledgeDir, key, file, reply.action.markdown)) throw new Error('the document is no longer there');
+        publish({ type: 'document-updated', key, file });
+        note = 'I updated the document.';
+      } catch (err) {
+        note = `I could not update the document: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      say('director', [reply.text, note].filter(Boolean).join('\n\n'), thread);
+      return;
+    }
+    say('director', reply.text || 'I have nothing to add.', thread);
+  }
+
   async function perform(action: DirectorAction, activeProject: string | null): Promise<string | null> {
     switch (action.type) {
       case 'create_task':
@@ -94,8 +133,9 @@ export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => vo
       case 'reject':
         pool.rejectStep(action.step, action.reason ?? DEFAULT_REJECTION);
         return null;
-      case 'off_topic': // only meaningful in a task conversation
+      case 'off_topic': // only meaningful in a task or document conversation
       case 'update_spec':
+      case 'update_document':
         return null;
     }
   }
@@ -128,6 +168,24 @@ export function createDirectorChat(pool: Pool, publish: (event: ChatEvent) => vo
         } finally {
           if (!taskId) busy = false;
           publish({ type: 'director', busy: false, ...scope });
+        }
+      });
+    },
+
+    sendAboutDocument(text, key, file) {
+      const thread = documentThread(key, file);
+      const userMessage = say('user', text, thread);
+      queue = queue.then(async () => {
+        publish({ type: 'director', busy: true, taskId: thread });
+        try {
+          // Read at the moment of answering, so the Director sees the latest text after an earlier rewrite.
+          const markdown = readEntry(pool.knowledgeDir, key, file);
+          if (markdown === null) throw new Error('the document is no longer there');
+          answerAboutDocument(key, file, userMessage, await askDirectorAboutDocument(pool, store.chat(12, thread), markdown));
+        } catch (err) {
+          say('director', `I could not reply: ${err instanceof Error ? err.message : String(err)}`, thread);
+        } finally {
+          publish({ type: 'director', busy: false, taskId: thread });
         }
       });
     },
