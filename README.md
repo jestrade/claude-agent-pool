@@ -72,6 +72,18 @@ triage → spec → research → Process Designer ∥ Portfolio Analyst → PMO 
 - The PMO Strategist combines both with its own design of the organization into one proposal. The Code Reviewer acts as its critic; if it rejects, the proposal is redone.
 - The Documenter writes the final document and the task **waits for your approval**. Approving saves it as `proposal.md` in the task folder. Nothing is published outside.
 
+## Plan tasks
+
+Ask the Director for a design or implementation plan for a change in the active project (a feature, a refactor, a system change). A plan needs a project: the team works in an isolated copy of the repository, reads the code and changes nothing.
+
+```
+triage → spec → research → Architect → review → Documenter
+```
+
+- The Architect writes the plan; the Code Reviewer checks that every step is concrete, ordered, names the files it touches and says how to check it. If it rejects, the plan is redone.
+- The Documenter writes the final document (Summary, Goal, Approach, Steps, Risks and Open questions) and the task **waits for your approval**. Approving saves it in the project's knowledge base as `<date>-<task>.plan.md`. Nothing is pushed or published.
+- Open the plan in the **Knowledge** section and talk it over with the Director until it is right. Then press **Execute plan** in the document's Actions menu: it starts one normal code task on the project, and that task's specification follows the approved plan. Nothing runs on its own when you approve a plan. The document lists the tasks it started; pressing Execute plan again asks for a second click.
+
 ## Agents
 
 Each role is a file in [`roles/`](roles/): the header sets name, permissions (`tools`), default model and effort, and `skills`; the body is its instructions.
@@ -284,6 +296,6 @@ Agents read only the user-level and local settings (`--setting-sources local`), 
 
 ### Knowledge base
 
-When an advisory task is approved, its final document is also saved in `data/knowledge/<project>/`, organized by the project that was selected when the task was created (documents of tasks without a project go to "General"). The **Knowledge** section of the board lists them per project with the goals that were set and the decisions taken; opening one shows the full document.
+When an advisory or plan task is approved, its final document is also saved in `data/knowledge/<project>/`, organized by the project that was selected when the task was created (documents of tasks without a project go to "General"). The **Knowledge** section of the board lists them per project with the goals that were set and the decisions taken; opening one shows the full document.
 
 The final document has a fixed shape: Summary, Goals, Analysis, Proposal, Decisions and Open questions. Each decision records what was decided, why, the alternatives considered, the evidence and when to revisit it, so you can see why it was taken. The next advisory task of the same project receives the goals and decisions of the earlier documents (not their full text) as reference data, so the team builds on what was approved instead of starting over. Only documents you approved enter the base, and agents never read the folder themselves: it is outside their sandbox.
