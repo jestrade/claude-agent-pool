@@ -1437,7 +1437,7 @@ function renderTelemetry() {
         h('td', { class: 'num' }, p.documents), h('td', { class: 'num' }, p.archived)))))
     : null;
 
-  root.replaceChildren(controls, tiles, insights,
+  root.replaceChildren(...[controls, tiles, insights,
     h('div', { class: 'usage-charts' },
       usageCard('Tasks per day', 'Created, completed and failed; a task counts as completed or failed on the day it ended',
         h('ul', { class: 'usage-legend' }, [['Created', '--u1'], ['Completed', '--u3'], ['Failed', '--u8']]
@@ -1449,8 +1449,9 @@ function renderTelemetry() {
     usageTip,
     h('h3', { class: 'usage-h' }, 'Deliverables by task type'), h('div', { class: 'billing-scroll' }, kinds),
     h('h3', { class: 'usage-h' }, 'By agent role'), h('div', { class: 'billing-scroll' }, roles),
-    docs ? [h('h3', { class: 'usage-h' }, 'Documents in the knowledge base'), h('div', { class: 'billing-scroll' }, docs)] : null,
-    h('p', { class: 'kb-path' }, 'Tasks count on the day they were created. Work time is the time steps spent running; cost is what the agents reported.'));
+    docs ? h('h3', { class: 'usage-h' }, 'Documents in the knowledge base') : null,
+    docs ? h('div', { class: 'billing-scroll' }, docs) : null,
+    h('p', { class: 'kb-path' }, 'Tasks count on the day they were created. Work time is the time steps spent running; cost is what the agents reported.')].filter(Boolean));
 }
 
 /** Every calendar day in the span, so quiet days show as gaps. */
