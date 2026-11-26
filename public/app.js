@@ -771,9 +771,283 @@ function renderBilling() {
     h('p', { class: 'kb-path' }, 'Net of credits, by usage month. Includes every Google Cloud project on the billing account, not only Firebase ones.'));
 }
 
+// ── Claude usage ────────────────────────────────────────────────────────────
+
+const usage = { loaded: false, loading: false, days: 30, data: null, error: null };
+
+/** Loads the consumption when the tab is first shown, and again on Refresh: reading the transcripts takes a moment the first time. */
+async function loadUsage(force = false) {
+  if (usage.loading || (usage.loaded && !force)) return;
+  usage.loading = true;
+  usage.error = null;
+  renderUsage();
+  try {
+    const res = await fetch(`/api/claude-usage?days=${usage.days}`);
+    usage.data = await res.json();
+    usage.loaded = res.ok;
+    usage.error = res.ok ? null : usage.data.error || 'Could not load the usage.';
+  } catch {
+    usage.error = 'Could not reach the server.';
+  }
+  usage.loading = false;
+  renderUsage();
+}
+
+const usd = (n) => formatCurrency(n, 'USD');
+const compact = (n) => new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+const modelLabel = (id) => id.replace(/^claude-/, '');
+const shareOf = (part, whole) => (whole > 0 ? part / whole : 0);
+
+/** A cell with the number and a thin bar showing its share of the whole. */
+function shareCell(value, whole) {
+  const pct = Math.round(shareOf(value, whole) * 100);
+  return h('td', { class: 'num' },
+    h('span', { class: 'usage-share', title: `${pct}%` }, h('span', { style: `width:${pct}%` })), usd(value));
+}
+
+function usageTile(label, value, note) {
+  return h('div', { class: 'usage-tile' }, h('div', { class: 'usage-tile-label' }, label),
+    h('div', { class: 'usage-tile-value' }, value), note ? h('div', { class: 'kb-path' }, note) : null);
+}
+
+
+// Charts. Colors follow the model, not its rank: a model keeps its slot while the page lives,
+// so changing the period never repaints the survivors. Slots beyond eight fold into grey.
+const USAGE_SLOTS = 8;
+const usageSlots = new Map();
+const modelColor = (model) => {
+  if (!usageSlots.has(model)) usageSlots.set(model, usageSlots.size);
+  const slot = usageSlots.get(model);
+  return slot < USAGE_SLOTS ? [`var(--u${slot + 1})`, `var(--u${slot + 1}-ink)`] : ['var(--u-other)', 'var(--u-other-ink)'];
+};
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function sv(tag, attrs = {}, ...children) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null && v !== false) el.setAttribute(k, v);
+  for (const c of children.flat()) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return el;
+}
+
+/** One tooltip for every chart. Names come from the transcripts, so they go in as text, never as HTML. */
+const usageTip = h('div', { class: 'usage-tip', role: 'tooltip', hidden: true });
+function showTip(e, title, rows) {
+  usageTip.replaceChildren(
+    h('div', { class: 'usage-tip-title' }, title),
+    ...rows.map((r) => h('div', { class: 'usage-tip-row' },
+      h('span', { class: 'usage-key', style: `background:${r.color}` }), h('strong', {}, r.value), h('span', {}, r.name))));
+  usageTip.hidden = false;
+  const box = e.currentTarget.getBoundingClientRect();
+  const x = e.clientX || box.left + box.width / 2;
+  const y = e.clientY || box.top;
+  const w = usageTip.offsetWidth;
+  usageTip.style.left = `${Math.max(4, Math.min(x + 12, window.innerWidth - w - 4))}px`;
+  usageTip.style.top = `${Math.max(4, y - usageTip.offsetHeight - 10)}px`;
+}
+const hideTip = () => { usageTip.hidden = true; };
+const hover = (el, title, rows) => {
+  for (const ev of ['pointermove', 'focus']) el.addEventListener(ev, (e) => showTip(e, title, rows));
+  for (const ev of ['pointerleave', 'blur']) el.addEventListener(ev, hideTip);
+};
+
+function usageLegend(models) {
+  return h('ul', { class: 'usage-legend' }, models.map((m) =>
+    h('li', {}, h('span', { class: 'usage-key', style: `background:${modelColor(m.model)[0]}` }), modelLabel(m.model))));
+}
+
+function niceStep(v) {
+  const exp = 10 ** Math.floor(Math.log10(v));
+  const f = v / exp;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * exp;
+}
+
+/** Every calendar day from the first to the last, so a quiet day shows as a gap and not as a squeezed axis. */
+function fillDays(days) {
+  const byDay = new Map(days.map((d) => [d.day, d]));
+  const [y, m, d] = days[0].day.split('-').map(Number);
+  const out = [];
+  for (let at = new Date(y, m - 1, d); ; at.setDate(at.getDate() + 1)) {
+    const key = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+    out.push(byDay.get(key) ?? { day: key, cost: 0, sessions: 0, models: {} });
+    if (key >= days.at(-1).day) return out;
+  }
+}
+
+/** Cost per day, stacked by model. */
+function dayChart(data, width) {
+  const days = fillDays(data.byDay);
+  const order = data.byModel.map((m) => m.model);
+  const H = 230, left = 46, right = 8, top = 22, bottom = 24;
+  const W = Math.max(320, width), plotW = W - left - right, plotH = H - top - bottom;
+  const peak = Math.max(...days.map((x) => x.cost), 0.01);
+  const step = niceStep(peak / 4);
+  const max = Math.ceil(peak / step) * step;
+  const y = (v) => top + plotH - (v / max) * plotH;
+  const slot = plotW / days.length;
+  const barW = Math.min(24, Math.max(2, slot * 0.72));
+  const svg = sv('svg', { class: 'usage-svg', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': 'Cost per day, stacked by model' });
+
+  for (let v = 0; v <= max + step / 2; v += step) {
+    svg.append(sv('line', { class: 'usage-grid', x1: left, x2: W - right, y1: y(v), y2: y(v) }),
+      sv('text', { class: 'usage-axis', x: left - 6, y: y(v) + 4, 'text-anchor': 'end' }, `$${compact(v)}`));
+  }
+  const every = Math.ceil(days.length / Math.max(2, Math.floor(plotW / 56)));
+  let peakDone = false;
+  days.forEach((day, i) => {
+    const cx = left + slot * i + slot / 2;
+    if (i % every === 0) svg.append(sv('text', { class: 'usage-axis', x: cx, y: H - 6, 'text-anchor': 'middle' }, day.day.slice(5)));
+    const parts = order.filter((m) => (day.models[m] ?? 0) > 0);
+    const g = sv('g', { class: 'usage-col' });
+    let base = y(0);
+    parts.forEach((m, k) => {
+      const height = Math.max(1, (day.models[m] / max) * plotH);
+      const isTop = k === parts.length - 1;
+      const x = cx - barW / 2;
+      const r = Math.min(4, height / 2, barW / 2);
+      const drawn = isTop ? height : Math.max(1, height - 2); // a 2px surface gap between stacked segments
+      const yt = base - drawn;
+      const d = isTop
+        ? `M${x},${base}V${yt + r}Q${x},${yt} ${x + r},${yt}H${x + barW - r}Q${x + barW},${yt} ${x + barW},${yt + r}V${base}Z`
+        : `M${x},${base}V${yt}H${x + barW}V${base}Z`;
+      g.append(sv('path', { class: 'usage-seg', d, fill: modelColor(m)[0] }));
+      base -= height;
+    });
+    const hit = sv('rect', { class: 'usage-hit', x: cx - slot / 2, y: top, width: slot, height: plotH + 2, tabindex: 0, role: 'img',
+      'aria-label': `${day.day}: ${usd(day.cost)}, ${day.sessions} sessions` });
+    hover(hit, `${day.day} · ${usd(day.cost)}`, [...parts].reverse().map((m) => ({ color: modelColor(m)[0], value: usd(day.models[m]), name: modelLabel(m) })));
+    g.append(hit);
+    svg.append(g);
+    if (!peakDone && day.cost === peak) {
+      peakDone = true; // label the extreme only
+      svg.append(sv('text', { class: 'usage-peak', x: Math.min(W - right - 20, Math.max(left + 20, cx)), y: y(peak) - 6, 'text-anchor': 'middle' }, usd(peak)));
+    }
+  });
+  return svg;
+}
+
+/** How the total splits across models: one tall bar. A block too narrow for its share prints none; the legend and tooltip carry it. */
+function shareBar(data, width) {
+  const total = data.totals.cost;
+  return h('div', { class: 'usage-share-bar', role: 'img', 'aria-label': 'Cost share by model' }, data.byModel.map((m) => {
+    const share = shareOf(m.cost, total);
+    const [fill, ink] = modelColor(m.model);
+    const block = h('div', { class: 'usage-block', tabindex: 0, style: `flex:${m.cost} 1 0;background:${fill};color:${ink}`,
+      'aria-label': `${modelLabel(m.model)}: ${usd(m.cost)}, ${Math.round(share * 100)}%` }, share * width >= 48 ? `${Math.round(share * 100)}%` : null);
+    hover(block, modelLabel(m.model), [{ color: fill, value: usd(m.cost), name: `${(share * 100).toFixed(1)}% of the total` }]);
+    return block;
+  }));
+}
+
+/** The biggest projects, each bar split by model. Everything after the eighth is added up in one row. */
+function projectBars(data) {
+  const SHOWN = 8;
+  const rows = data.byProject.slice(0, SHOWN).map((p) => ({ name: p.project, title: p.path, cost: p.cost, models: p.models }));
+  const rest = data.byProject.slice(SHOWN);
+  if (rest.length) {
+    const models = {};
+    for (const p of rest) for (const [m, u] of Object.entries(p.models)) models[m] = (models[m] ?? 0) + u.cost;
+    rows.push({
+      name: `${rest.length} other projects`, title: '', cost: rest.reduce((n, p) => n + p.cost, 0),
+      models: Object.fromEntries(Object.entries(models).map(([m, c]) => [m, { cost: c }])),
+    });
+  }
+  const max = Math.max(...rows.map((r) => r.cost), 0.01);
+  return h('div', { class: 'usage-bars' }, rows.map((r) => {
+    const parts = data.byModel.map((m) => m.model).filter((m) => (r.models[m]?.cost ?? 0) > 0);
+    return h('div', { class: 'usage-bar-row' },
+      h('span', { class: 'usage-bar-name', title: r.title }, r.name),
+      h('div', { class: 'usage-bar-lane' },
+        h('div', { class: 'usage-bar-track', style: `width:${(r.cost / max) * 100}%` }, parts.map((m, k) => {
+          const seg = h('span', { class: `usage-bar-seg${k === parts.length - 1 ? ' last' : ''}`, tabindex: 0,
+            style: `flex:${r.models[m].cost} 1 0;background:${modelColor(m)[0]}`, 'aria-label': `${r.name}, ${modelLabel(m)}: ${usd(r.models[m].cost)}` });
+          hover(seg, r.name, [{ color: modelColor(m)[0], value: usd(r.models[m].cost), name: modelLabel(m) }]);
+          return seg;
+        })),
+        h('span', { class: 'usage-bar-value' }, usd(r.cost))));
+  }));
+}
+
+function usageCard(title, note, ...body) {
+  return h('section', { class: 'usage-card' }, h('h3', { class: 'usage-h' }, title), note ? h('p', { class: 'kb-path' }, note) : null, ...body);
+}
+
+function renderUsage() {
+  const root = $('claude-usage');
+  const controls = h('div', { class: 'billing-controls' },
+    h('label', {}, 'Period ',
+      h('select', {
+        'aria-label': 'Period to show',
+        disabled: usage.loading,
+        onchange: (e) => { usage.days = Number(e.target.value); loadUsage(true); },
+      }, [[7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days'], [0, 'All time']]
+        .map(([n, t]) => h('option', { value: n, selected: n === usage.days }, t)))),
+    h('button', { class: 'ghost small-btn', type: 'button', disabled: usage.loading, onclick: () => loadUsage(true) }, usage.loading ? 'Loading…' : 'Refresh'));
+
+  if (usage.error) return root.replaceChildren(controls, h('div', { class: 'form-error', role: 'alert' }, usage.error));
+  if (!usage.data) return root.replaceChildren(controls, h('div', { class: 'empty' }, 'Loading…'));
+
+  const d = usage.data;
+  if (!d.totals.sessions) {
+    return root.replaceChildren(controls, h('div', { class: 'empty' }, 'No Claude Code sessions with cost data in this period.'));
+  }
+  const t = d.totals;
+  const promptTokens = t.inputTokens + t.cacheReadTokens + t.cacheWriteTokens;
+  const tiles = h('div', { class: 'usage-tiles' },
+    usageTile('Total cost', usd(t.cost), `${t.sessions} sessions`),
+    usageTile('Avg per session', usd(t.cost / t.sessions)),
+    usageTile('Output tokens', compact(t.outputTokens)),
+    usageTile('Input tokens', compact(t.inputTokens), `${compact(t.cacheWriteTokens)} cache writes`),
+    usageTile('Cache hit rate', `${Math.round(shareOf(t.cacheReadTokens, promptTokens) * 100)}%`, `${compact(t.cacheReadTokens)} read from cache`));
+
+  const num = (label) => h('th', { scope: 'col', class: 'num' }, label);
+  const byModel = h('table', { class: 'billing-table' },
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Model'), num('Sessions'), num('Input'), num('Output'), num('Cache read'), num('Cache write'), num('Cost'))),
+    h('tbody', {}, d.byModel.map((m) => h('tr', {},
+      h('th', { scope: 'row' }, modelLabel(m.model)),
+      h('td', { class: 'num' }, m.sessions),
+      h('td', { class: 'num' }, compact(m.inputTokens)),
+      h('td', { class: 'num' }, compact(m.outputTokens)),
+      h('td', { class: 'num' }, compact(m.cacheReadTokens)),
+      h('td', { class: 'num' }, compact(m.cacheWriteTokens)),
+      shareCell(m.cost, t.cost)))));
+
+  const models = d.byModel.map((m) => m.model);
+  const byProject = h('table', { class: 'billing-table' },
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Project'), num('Sessions'),
+      models.map((m) => num(modelLabel(m))), num('Cost'))),
+    h('tbody', {}, d.byProject.map((p) => h('tr', {},
+      h('th', { scope: 'row', title: p.path }, p.project),
+      h('td', { class: 'num' }, p.sessions),
+      models.map((m) => h('td', { class: 'num' }, p.models[m] ? usd(p.models[m].cost) : '–')),
+      shareCell(p.cost, t.cost)))),
+    h('tfoot', {}, h('tr', {}, h('th', { scope: 'row' }, 'All projects'), h('td', { class: 'num' }, t.sessions),
+      d.byModel.map((m) => h('td', { class: 'num' }, usd(m.cost))), h('td', { class: 'num total' }, usd(t.cost)))));
+
+  const width = Math.max(320, (root.clientWidth || 720) - 28);
+  for (const m of d.byModel) modelColor(m.model); // first sight gives the biggest spender the first slot
+  const charts = h('div', { class: 'usage-charts' },
+    usageCard('Cost per day', `${d.byDay[0].day} to ${d.byDay.at(-1).day}, stacked by model`, usageLegend(d.byModel), dayChart(d, width)),
+    usageCard('Share by model', null, shareBar(d, width), usageLegend(d.byModel)),
+    usageCard('Top projects', 'Bar length is cost; each bar is split by model', usageLegend(d.byModel), projectBars(d)));
+
+  const top = h('table', { class: 'billing-table' },
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Most expensive sessions'), h('th', { scope: 'col' }, 'Started'), num('Cost'))),
+    h('tbody', {}, d.topSessions.map((s) => h('tr', {},
+      h('th', { scope: 'row', title: s.sessionId }, s.project),
+      h('td', {}, new Date(s.startedAt).toLocaleString()),
+      h('td', { class: 'num' }, usd(s.cost))))));
+
+  root.replaceChildren(controls, tiles, charts, usageTip,
+    h('h3', { class: 'usage-h' }, 'By model'), h('div', { class: 'billing-scroll' }, byModel),
+    h('h3', { class: 'usage-h' }, 'By project'), h('div', { class: 'billing-scroll' }, byProject),
+    h('div', { class: 'billing-scroll' }, top),
+    h('p', { class: 'kb-path' },
+      `Read from the Claude Code transcripts on this machine, priced by Claude Code. A session counts on the day it started, and its sub-agents are included.${d.skipped ? ` ${d.skipped} transcript${d.skipped === 1 ? ' has' : 's have'} no cost data and ${d.skipped === 1 ? 'is' : 'are'} left out.` : ''}`));
+}
+
 // ── Board tabs ──────────────────────────────────────────────────────────────
 
-const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge', 'billing'];
+const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge', 'billing', 'claude-usage'];
 
 function showTab(name, focus = false) {
   for (const id of BOARD_TABS) {
@@ -786,6 +1060,7 @@ function showTab(name, focus = false) {
     if (on && focus) tab.focus();
   }
   if (name === 'billing') loadBilling();
+  if (name === 'claude-usage') loadUsage();
   try { localStorage.setItem('board-tab', name); } catch { /* no storage */ }
 }
 
