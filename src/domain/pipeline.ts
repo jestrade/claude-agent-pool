@@ -320,11 +320,11 @@ export function reprocessTask(taskId: string, scheduler: Scheduler, maxRounds = 
 }
 
 /** The input for a step's agent: the task plus what earlier steps produced. */
-export function buildPrompt(step: Step, task: Task, scheduler: Scheduler, history = '', knowledge = ''): string {
+export function buildPrompt(step: Step, task: Task, scheduler: Scheduler, history = '', knowledge = '', plan = ''): string {
   const out = (key: string): string => {
     const s = scheduler.steps.get(stepId(task.id, key));
     return s && s.status !== 'skipped' ? s.output.trim() : '';
   };
   const section = (title: string, body: string) => (body ? `\n\n## ${title}\n\n${body}` : '');
-  return deliverableOf(task).prompt({ step, task, out, section, history, knowledge });
+  return deliverableOf(task).prompt({ step, task, out, section, history, knowledge, plan });
 }

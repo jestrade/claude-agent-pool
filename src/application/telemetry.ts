@@ -59,7 +59,7 @@ export interface TelemetryReport {
 
 const HOUR_MS = 3_600_000;
 const STATUSES: TaskStatus[] = ['active', 'done', 'failed', 'cancelled', 'interrupted'];
-const KINDS: TaskKind[] = ['code', 'dashboard', 'advisory'];
+const KINDS: TaskKind[] = ['code', 'dashboard', 'advisory', 'plan'];
 
 function p2(n: number): string {
   return String(n).padStart(2, '0');

@@ -54,5 +54,12 @@ export function createClosers({ publish, publishOverridden, publishArtifact, kno
       task.knowledgeEntry = `${saved.key}/${saved.file}`;
       step.output = `${step.output.trim()}\n\nSaved: ${file}`;
     },
+
+    plan(task, step) {
+      // The approved plan goes to the project's knowledge base, where it can be read and executed. Nothing is pushed.
+      const saved = saveEntry(knowledgeDir, { project: task.project ?? null, taskId: task.id, markdown: step.output, kind: 'plan' });
+      task.knowledgeEntry = `${saved.key}/${saved.file}`;
+      step.output = `${step.output.trim()}\n\nSaved to the knowledge base: ${task.knowledgeEntry}`;
+    },
   };
 }

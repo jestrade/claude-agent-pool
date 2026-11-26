@@ -168,7 +168,9 @@ export function createPool(opts: PoolOptions): Pool {
       if (step.part && !step.workdir) step.workdir = createPartWorktree(task, step.key);
       const history = step.key === 'triage' ? store.history() : '';
       const knowledge = task.kind === 'advisory' ? contextFor(knowledgeDir, task.project) : '';
-      return launch(step, task, ctx, buildPrompt(step, task, pool.scheduler, history, knowledge), step.workdir ?? task.workdir);
+      // A task that executes an approved plan gives its copy of the plan to its specification step.
+      const plan = step.key === 'spec' ? (task.planText ?? '') : '';
+      return launch(step, task, ctx, buildPrompt(step, task, pool.scheduler, history, knowledge, plan), step.workdir ?? task.workdir);
     });
 
   pool.scheduler = new Scheduler({

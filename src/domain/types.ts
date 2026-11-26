@@ -18,8 +18,8 @@ export type StepStatus =
   | 'skipped';
 
 /** interrupted: the server stopped while the task was running; it can be resumed. */
-/** What a task delivers: code changes (a pull request), a dashboard (a Claude artifact) or a written proposal. */
-export type TaskKind = 'code' | 'dashboard' | 'advisory';
+/** What a task delivers: code changes (a pull request), a dashboard (a Claude artifact), a written proposal or an implementation plan. */
+export type TaskKind = 'code' | 'dashboard' | 'advisory' | 'plan';
 
 export type TaskStatus = 'active' | 'done' | 'failed' | 'cancelled' | 'interrupted';
 
@@ -107,6 +107,10 @@ export interface Task {
   project?: string;
   /** Advisory tasks: where the approved document is in the knowledge base (`<project key>/<file>`). */
   knowledgeEntry?: string;
+  /** Code tasks that execute an approved plan: where that plan is in the knowledge base (`<project key>/<file>`). */
+  planEntry?: string;
+  /** Code tasks that execute an approved plan: the plan as it was when the task started, so later edits or a delete do not change it. */
+  planText?: string;
   /** When the user archived the task (finished tasks only); archived tasks live in the history. */
   archivedAt?: number;
 }

@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { basename, join } from 'node:path';
 
 /**
- * The knowledge base: the final documents of approved advisory tasks, kept per
+ * The knowledge base: the final documents of approved advisory and plan tasks, kept per
  * project so the team (and the user) can see what was analysed, which goals were
  * set and why each decision was taken.
  *
  *   <root>/<project key>/project.json      { path, name }
- *   <root>/<project key>/<date>-<task>.md  the approved document, as written
+ *   <root>/<project key>/<date>-<task>.md  the approved document, as written (plans: <date>-<task>.plan.md)
  *   <root>/<project key>/archive/…         documents the user archived (kept, but out of the agents' context)
  *
  * Only documents the user approved get here. Agents receive an excerpt of them
@@ -26,8 +26,12 @@ export interface Outline {
   decisions: { title: string; decision: string }[];
 }
 
+export type EntryKind = 'advisory' | 'plan';
+
 export interface EntrySummary extends Outline {
   file: string;
+  /** What the document is; read from the file name, so it follows the file when it is archived or restored. */
+  kind: EntryKind;
   archived: boolean;
   date: string;
   taskId: string;
@@ -93,7 +97,7 @@ export function outline(markdown: string): Outline {
 /** Saves an approved document in the project's folder and returns its location. */
 export function saveEntry(
   root: string,
-  entry: { project: string | null; taskId: string; markdown: string; date?: Date },
+  entry: { project: string | null; taskId: string; markdown: string; date?: Date; kind?: EntryKind },
 ): { key: string; file: string } {
   const key = projectKey(entry.project);
   const dir = join(root, key);
@@ -104,7 +108,7 @@ export function saveEntry(
     writeFileSync(meta, JSON.stringify({ path: entry.project ?? null, name }, null, 2));
   }
   const date = (entry.date ?? new Date()).toISOString().slice(0, 10);
-  const file = `${date}-${slug(entry.taskId)}.md`;
+  const file = `${date}-${slug(entry.taskId)}${entry.kind === 'plan' ? '.plan' : ''}.md`;
   writeFileSync(join(dir, file), `${entry.markdown.trim()}\n`);
   return { key, file };
 }
@@ -124,7 +128,9 @@ function readProject(root: string, key: string): ProjectSummary | null {
           .filter((f) => FILE.test(f))
           .map((file): EntrySummary => {
             const m = /^(\d{4}-\d{2}-\d{2})-(.*)\.md$/.exec(file);
-            return { file, archived, date: m?.[1] ?? '', taskId: m?.[2] ?? file, ...outline(readFileSync(join(folder, file), 'utf8')) };
+            const kind: EntryKind = file.endsWith('.plan.md') ? 'plan' : 'advisory';
+            const taskId = (m?.[2] ?? file).replace(/\.plan$/, '');
+            return { file, kind, archived, date: m?.[1] ?? '', taskId, ...outline(readFileSync(join(folder, file), 'utf8')) };
           })
       : [];
   const entries = [...read(dir, false), ...read(join(dir, ARCHIVE), true)].sort((a, b) => b.file.localeCompare(a.file));
