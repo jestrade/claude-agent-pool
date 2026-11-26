@@ -200,6 +200,15 @@
             >
               Telemetry
             </button>
+            <button
+              type="button"
+              class="main-tab"
+              id="tab-projects-live"
+              data-tab="projects-live"
+              aria-controls="panel-projects-live"
+            >
+              Projects live
+            </button>
           </div>
         </nav>
         <div
@@ -272,6 +281,15 @@
           hidden
         >
           <div class="usage telemetry" id="telemetry"></div>
+        </div>
+        <div
+          class="panel"
+          id="panel-projects-live"
+          role="region"
+          aria-labelledby="tab-projects-live"
+          hidden
+        >
+          <div class="projects-live" id="projects-live"></div>
         </div>
       </section>
     </main>

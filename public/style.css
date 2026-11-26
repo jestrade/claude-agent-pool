@@ -463,3 +463,13 @@ input:disabled { opacity: .6; cursor: not-allowed; }
 .kb-entry.archived { opacity: .75; }
 .kb-archive { margin: 10px 0 4px; }
 .kb-archive > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+
+/* Projects live */
+.pl-heading { margin: 0 0 10px; font-size: 14px; color: var(--muted); font-weight: 600; }
+.pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-bottom: 24px; }
+.pl-card, .pl-profile { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; color: var(--text); text-decoration: none; }
+.pl-card:hover, .pl-profile:hover { background: var(--chip); border-color: var(--accent); }
+.pl-profiles { display: flex; flex-wrap: wrap; gap: 10px; }
+.pl-profile { flex-direction: row; align-items: center; gap: 10px; border-radius: 999px; padding: 8px 16px; }
+.pl-name { font-weight: 600; }
+.pl-url { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

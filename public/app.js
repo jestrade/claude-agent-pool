@@ -1466,9 +1466,38 @@ function fillTelemetryDays(days) {
   }
 }
 
+// ── Projects live ───────────────────────────────────────────────────────────
+
+const LIVE_PROJECTS = [
+  ['Home Dashboard', 'https://example.com/'],
+  ['Lab Results', 'https://example.com/'],
+  ['AI Interviewer', 'https://example.com/'],
+  ['Another App', 'https://example.com/'],
+  ['Example App', 'https://example.com/'],
+  ['Demo Apps', 'https://example.com/'],
+];
+
+const PROFILE_LINKS = [
+  ['GitHub', 'https://github.com/your-username'],
+  ['LinkedIn', 'https://www.linkedin.com/in/your-name/'],
+];
+
+const externalLink = (cls, [name, url]) =>
+  h('a', { class: cls, href: url, target: '_blank', rel: 'noopener noreferrer' },
+    h('span', { class: 'pl-name' }, name), h('span', { class: 'pl-url' }, url.replace(/^https:\/\//, '')));
+
+function renderProjectsLive() {
+  $('projects-live').replaceChildren(
+    h('h3', { class: 'pl-heading' }, 'Projects live'),
+    h('div', { class: 'pl-grid' }, ...LIVE_PROJECTS.map((p) => externalLink('pl-card', p))),
+    h('h3', { class: 'pl-heading' }, 'Find me online'),
+    h('div', { class: 'pl-profiles' }, ...PROFILE_LINKS.map((p) => externalLink('pl-profile', p))));
+}
+renderProjectsLive();
+
 // ── Board tabs ──────────────────────────────────────────────────────────────
 
-const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge', 'billing', 'claude-usage', 'telemetry'];
+const BOARD_TABS = ['office', 'agents', 'tasks', 'knowledge', 'billing', 'claude-usage', 'telemetry', 'projects-live'];
 
 const navToggle = $('nav-toggle');
 const navMenu = $('main-tabs');
