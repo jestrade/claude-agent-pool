@@ -152,17 +152,19 @@ With these variables, the server watches a ClickUp list and creates in the pool 
 
 The **Billing** tab shows what each Google Cloud project (Firebase ones included) cost per month, from the Cloud Billing export to BigQuery. Costs are net of credits and come from the `bq` command, so it needs `gcloud auth login` on the machine that runs the server.
 
-1. In Cloud Console → Billing → Billing export → Standard usage cost, turn the export on and pick a dataset. The table `gcp_billing_export_v1_…` appears a few hours later and only holds data from the day the export was turned on.
-2. Start the server with the table and the dataset's region:
+1. In Cloud Console → Billing → Billing export → Standard usage cost, turn the export on and pick a dataset. The table `gcp_billing_export_v1_…` appears a few hours later, empty at first, and only holds data from the day the export was turned on.
+2. Start the server with the tables and the datasets' region. Each billing account exports to its own table, so list one per account, separated by commas; the tab adds them up into one view:
 
 ```bash
-BILLING_TABLE=my-project.firebase_billing.gcp_billing_export_v1_XXXXXX_XXXXXX_XXXXXX BILLING_LOCATION=southamerica-east1 npm start
+BILLING_TABLES=proj-a.firebase_billing.gcp_billing_export_v1_AAAAAA_AAAAAA_AAAAAA,proj-b.firebase_billing.gcp_billing_export_v1_BBBBBB_BBBBBB_BBBBBB BILLING_LOCATION=southamerica-east1 npm start
 ```
 
 | Variable           |                                                                         |
 | ------------------ | ----------------------------------------------------------------------- |
-| `BILLING_TABLE`    | The export table as `project.dataset.table`. Without it the tab says billing is not set up |
-| `BILLING_LOCATION` | Region of the export dataset (default `US`)                             |
+| `BILLING_TABLES`   | Export tables as `project.dataset.table`, comma-separated. Without it the tab says billing is not set up. `BILLING_TABLE` (one table) still works |
+| `BILLING_LOCATION` | Region of the export datasets (default `US`); all the tables must be in it |
+
+If one table fails (not found, no permission), the whole tab shows the error with that table's name instead of a partial total.
 
 ## Claude usage
 
