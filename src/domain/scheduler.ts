@@ -20,6 +20,7 @@ export interface SchedulerOptions {
  *   'step'     (step)        whenever a step's state changes
  *   'activity' (step, text)  the latest thing the step's agent did
  *   'task'     (task)        when a task is created, finishes, fails, is cancelled or resumed
+ *   'task-deleted' (taskId)  when a task is removed for good
  */
 export class Scheduler extends EventEmitter {
   readonly tasks = new Map<string, Task>();
@@ -39,6 +40,14 @@ export class Scheduler extends EventEmitter {
     this.emit('task', task);
     for (const s of steps) this.emit('step', s);
     this.tick();
+  }
+
+  /** Forgets a task and its steps for good. The caller decides when that is allowed. Emits 'task-deleted' (taskId). */
+  deleteTask(taskId: string): void {
+    this.mustTask(taskId);
+    this.tasks.delete(taskId);
+    for (const s of this.stepsOf(taskId)) this.steps.delete(s.id);
+    this.emit('task-deleted', taskId);
   }
 
   /** Adds steps to a running task (the parallel parts of the development, for example). */

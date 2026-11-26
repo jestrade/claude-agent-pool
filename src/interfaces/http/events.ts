@@ -39,6 +39,7 @@ export function createEventHub(): EventHub {
 export function forwardPoolEvents(pool: Pool, hub: EventHub): void {
   pool.scheduler.on('step', (step: Step) => hub.broadcast({ type: 'step', step }));
   pool.scheduler.on('task', (task: Task) => hub.broadcast({ type: 'task', task }));
+  pool.scheduler.on('task-deleted', (taskId: string) => hub.broadcast({ type: 'task-deleted', taskId }));
   pool.scheduler.on('activity', (step: Step, text: string) => hub.broadcast({ type: 'activity', stepId: step.id, text }));
   pool.events.on('limits', (limits) => hub.broadcast({ type: 'limits', limits }));
 }

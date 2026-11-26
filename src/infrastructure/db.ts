@@ -92,6 +92,14 @@ export function openStore(file: string): Store {
       scheduler.on('activity', (step: Step, text: string) => {
         addEvent.run(Date.now(), step.taskId, step.id, 'activity', JSON.stringify({ text }));
       });
+      const dropTask = (id: string) => {
+        db.prepare('DELETE FROM steps WHERE task_id = ?').run(id);
+        db.prepare('DELETE FROM events WHERE task_id = ?').run(id);
+        db.prepare('DELETE FROM chat WHERE task_id = ?').run(id);
+        db.prepare('DELETE FROM clickup_links WHERE task_id = ?').run(id);
+        db.prepare('DELETE FROM tasks WHERE id = ?').run(id);
+      };
+      scheduler.on('task-deleted', dropTask);
       const addOutcome = db.prepare(
         `INSERT INTO outcomes (ts, task_id, role, step_key, initial_model, final_model, effort, rounds, cost, task_status)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

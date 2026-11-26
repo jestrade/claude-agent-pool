@@ -86,6 +86,13 @@ export function createPool(opts: PoolOptions): Pool {
       pool.scheduler.emit('task', task);
     },
 
+    deleteTask(taskId) {
+      const task = pool.scheduler.tasks.get(taskId);
+      if (!task) throw new Error(`Unknown task: ${taskId}`);
+      if (!task.archivedAt) throw new Error('Only an archived task can be deleted. Archive it first.');
+      pool.scheduler.deleteTask(taskId);
+    },
+
     resumeTask(taskId) {
       const task = pool.scheduler.tasks.get(taskId);
       if (!task) throw new Error(`Unknown task: ${taskId}`);

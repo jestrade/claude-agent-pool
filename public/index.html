@@ -45,8 +45,10 @@
             id="chat-toggle"
             aria-expanded="true"
             aria-controls="messages composer"
+            aria-label="Hide chat"
+            title="Hide chat"
           >
-            Hide chat
+            <svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6 8 10.5 12.5 6"/></svg>
           </button>
           <div class="director-head" id="director-head"><h2>Director</h2></div>
           <span class="typing" id="typing" hidden>typing…</span>
@@ -71,7 +73,7 @@
         <div class="messages" id="messages" aria-live="polite"></div>
         <form class="composer" id="composer">
           <div class="project-row">
-            <label for="project">Project</label>
+            <label for="project" id="project-label">Project</label>
             <select id="project"></select>
             <button
               type="button"

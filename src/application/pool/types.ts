@@ -63,6 +63,8 @@ export interface Pool {
   cancelTask(taskId: string): void;
   /** Moves a finished task to the history, or back to the board. */
   archiveTask(taskId: string, archived: boolean): void;
+  /** Deletes an archived task for good, with its steps and history. Only archived tasks can be deleted. */
+  deleteTask(taskId: string): void;
   /** Resumes a cancelled, failed or interrupted task, keeping the finished work. */
   resumeTask(taskId: string): void;
   /**

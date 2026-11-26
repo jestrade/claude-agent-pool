@@ -122,11 +122,31 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-
 .composer { border-top: 1px solid var(--line); padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
 .project-row { display: flex; align-items: center; gap: 8px; }
 .project-row label { color: var(--muted); font-size: 12px; }
-.project-row select { flex: 1; min-width: 0; }
 select, textarea {
   background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
 }
 textarea { width: 100%; resize: vertical; }
+.picker { position: relative; flex: 1; min-width: 0; }
+.picker-trigger {
+  width: 100%; text-align: left; color: var(--text); font-weight: 400; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 28px 6px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; position: relative;
+}
+.picker-trigger::after {
+  content: ""; position: absolute; right: 10px; top: 50%; width: 6px; height: 6px; margin-top: -5px;
+  border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.picker-list {
+  position: absolute; z-index: 30; left: 0; min-width: 100%; width: max-content; max-width: min(360px, calc(100vw - 32px)); top: calc(100% + 4px); max-height: min(50vh, 320px); overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 6px 18px rgba(0, 0, 0, .2);
+}
+.picker-list[hidden] { display: none; }
+.picker-option {
+  display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--text); font-weight: 400; border-radius: 6px; padding: 8px 10px;
+  font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.picker-option:hover, .picker-option:focus-visible { background: var(--chip); }
+.picker-option[aria-selected="true"] { background: var(--accent); color: var(--on-accent); }
+@media (max-width: 820px) { .picker-trigger { font-size: 16px; } .picker-option { font-size: 16px; padding: 11px 10px; } }
 .composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hint { color: var(--muted); font-size: 11px; }
 .send-row { display: flex; align-items: center; gap: 6px; flex: none; }
@@ -305,12 +325,20 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 @media (max-width: 600px) {
   #tab-office, #panel-office { display: none !important; }
   .main-tabs { right: 0; max-width: none; }
+  /* 16px stops iOS zooming in on focus. */
+  #dictation-lang { font-size: 16px; }
 }
 
-/* Collapsible chat */
-.chat-toggle { margin-left: 0; }
-.chat.collapsed .messages, .chat.collapsed .composer { display: none; }
-.chat.collapsed { max-height: none; }
+/* Collapsible chat: only in the stacked (mobile) layout. On desktop the chat is always open, even if it was left collapsed. */
+.chat-toggle { display: none; }
+.chat-toggle .chevron { transition: transform .15s; }
+.chat-toggle[aria-expanded="false"] .chevron { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .chat-toggle .chevron { transition: none; } }
+@media (max-width: 820px) {
+  .chat-toggle { margin-left: 0; display: inline-flex; align-items: center; padding: 4px 7px; }
+  .chat.collapsed .messages, .chat.collapsed .composer { display: none; }
+  .chat.collapsed { max-height: none; }
+}
 
 .form-error { color: var(--failed); font-size: 13px; margin-top: 4px; }
 .form-ok { color: var(--ok-text); font-size: 13px; margin-top: 4px; }
@@ -367,6 +395,8 @@ input:disabled { opacity: .6; cursor: not-allowed; }
 .tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .tab { background: transparent; color: var(--muted); border: 0; padding: 4px 10px; font-size: 12px; cursor: pointer; }
 .tab.on { background: var(--chip); color: var(--text); font-weight: 600; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 10px 0; }
+.archived-foot { display: flex; justify-content: flex-end; padding: 8px 12px; border-top: 1px solid var(--line); }
 .archived { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); margin-bottom: 8px; }
 .archived > summary { display: flex; align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer; flex-wrap: wrap; }
 .archived-title { font-weight: 600; flex: 1; min-width: 120px; overflow-wrap: anywhere; }

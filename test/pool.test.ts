@@ -495,3 +495,19 @@ test('reprocess: the step that crashed is redone with its error, and only failed
   assert.equal((await pool.scheduler.whenFinished(task.id)).status, 'done');
   assert.match(pool.scheduler.steps.get(stepId(task.id, 'spec'))!.feedback[0]!, /model unavailable/);
 });
+
+test('deleting: only archived tasks go, with their steps and saved history', async () => {
+  const pool = createPool({ root: ROOT, dbFile: ':memory:', run: async () => { await sleep(5); return ok('x'); } });
+  const task = pool.createTask({ repo: '/tmp', prompt: 'something small', gates: ['spec'], inPlace: true });
+  await sleep(60);
+  pool.cancelTask(task.id);
+  assert.throws(() => pool.deleteTask(task.id), /Only an archived task/);
+  pool.archiveTask(task.id, true);
+  const gone: string[] = [];
+  pool.scheduler.on('task-deleted', (id) => gone.push(id));
+  pool.deleteTask(task.id);
+  assert.deepEqual(gone, [task.id]);
+  assert.equal(pool.scheduler.tasks.has(task.id), false);
+  assert.equal(pool.scheduler.stepsOf(task.id).length, 0);
+  assert.throws(() => pool.deleteTask(task.id), /Unknown task/);
+});

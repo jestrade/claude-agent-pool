@@ -361,7 +361,24 @@ async function taskAction(task, action) {
   }
 }
 
-const tasksView = { history: false };
+const PAGE_SIZE = 10;
+const tasksView = { history: false, page: { board: 0, history: 0 } };
+
+/** One page of a list; the page is clamped, so deleting the last item of the last page lands on the new last page. */
+function paginate(items, page, size = PAGE_SIZE) {
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const index = Math.min(Math.max(page, 0), pages - 1);
+  return { items: items.slice(index * size, (index + 1) * size), index, pages };
+}
+
+function pager(view, { index, pages }) {
+  if (pages < 2) return null;
+  const go = (n) => () => { tasksView.page[view] = n; renderTasks(); };
+  return h('nav', { class: 'pager', 'aria-label': 'Pages' },
+    h('button', { class: 'ghost small-btn', type: 'button', disabled: index === 0, onclick: go(index - 1) }, 'Previous'),
+    h('span', { class: 'task-meta' }, `Page ${index + 1} of ${pages}`),
+    h('button', { class: 'ghost small-btn', type: 'button', disabled: index === pages - 1, onclick: go(index + 1) }, 'Next'));
+}
 const finished = (t) => t.status !== 'active' && !t.archivedAt;
 
 function renderTasks() {
@@ -369,7 +386,10 @@ function renderTasks() {
   const current = all.filter((t) => !t.archivedAt);
   const archived = all.filter((t) => t.archivedAt).sort((a, b) => b.archivedAt - a.archivedAt);
   const done = current.filter(finished);
-  const shown = tasksView.history ? archived : current;
+  const view = tasksView.history ? 'history' : 'board';
+  const page = paginate(tasksView.history ? archived : current, tasksView.page[view]);
+  tasksView.page[view] = page.index;
+  const shown = page.items;
 
   const tab = (history, label) => h('button', {
     class: `tab${tasksView.history === history ? ' on' : ''}`, type: 'button', 'aria-pressed': String(tasksView.history === history),
@@ -387,6 +407,7 @@ function renderTasks() {
   $('tasks').replaceChildren(
     toolbar,
     ...(shown.length ? shown.map(tasksView.history ? renderArchived : renderTask) : [h('div', { class: 'empty' }, empty)]),
+    ...[pager(view, page)].filter(Boolean),
   );
   $('tasks-count').textContent = current.length ? String(current.length) : '';
 }
@@ -400,7 +421,30 @@ function renderArchived(task) {
       h('span', { class: `badge s-${task.status}` }, TASK_STATUS[task.status]),
       h('span', { class: 'archived-title' }, task.title),
       h('span', { class: 'task-meta' }, `${baseName(task.repo)} · ${money(cost)} · archived ${new Date(task.archivedAt).toLocaleString()}`)),
-    renderTask(task));
+    renderTask(task),
+    h('div', { class: 'archived-foot' }, deleteButton(task)));
+}
+
+/** Deletes an archived task for good; asks for a second click, in place, before doing it. */
+function deleteButton(task) {
+  const button = h('button', { class: 'danger small-btn', type: 'button', title: 'Delete this task for good' }, 'Delete');
+  let armed = false;
+  button.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      button.textContent = 'Click again to delete';
+      setTimeout(() => { armed = false; button.textContent = 'Delete'; }, 4000);
+      return;
+    }
+    button.disabled = true;
+    try {
+      await post(`/api/tasks/${encodeURIComponent(task.id)}/delete`, {});
+    } catch (err) {
+      button.disabled = false;
+      alert(err.message);
+    }
+  });
+  return button;
 }
 
 async function archiveFinished() {
@@ -1621,7 +1665,9 @@ const chatToggle = $('chat-toggle');
 function setChatCollapsed(collapsed) {
   document.querySelector('.chat').classList.toggle('collapsed', collapsed);
   chatToggle.setAttribute('aria-expanded', String(!collapsed));
-  chatToggle.textContent = collapsed ? 'Show chat' : 'Hide chat';
+  const label = collapsed ? 'Show chat' : 'Hide chat';
+  chatToggle.setAttribute('aria-label', label);
+  chatToggle.title = label;
   try { localStorage.setItem('chatCollapsed', collapsed ? '1' : '0'); } catch { /* no storage */ }
 }
 chatToggle.addEventListener('click', () => setChatCollapsed(chatToggle.getAttribute('aria-expanded') === 'true'));
@@ -1655,6 +1701,7 @@ function renderProjects() {
     ...state.projects.map((p) => h('option', { value: p, title: p }, baseName(p))),
   );
   if (state.projects.includes(current)) select.value = current;
+  syncProjectPicker?.();
 }
 
 $('project').addEventListener('change', (e) => {
@@ -1667,6 +1714,74 @@ function selectProject(path) {
   $('project').value = path;
   $('project').dispatchEvent(new Event('change'));
 }
+
+/**
+ * Replaces a native <select> with a button and a list drawn by the page, so the option text has a size we control
+ * (the browser's own list is tiny in phone emulation). The <select> stays in the DOM, hidden, as the single source of
+ * truth: the picker reads it, and a pick sets its value and fires its 'change' event, so the rest of the code is unchanged.
+ */
+function enhanceSelect(select, labelId) {
+  const trigger = h('button', { class: 'picker-trigger', type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-labelledby': labelId });
+  const list = h('div', { class: 'picker-list', role: 'listbox', 'aria-labelledby': labelId, tabindex: '-1', hidden: true });
+  const root = h('div', { class: 'picker' }, trigger, list);
+  select.hidden = true;
+  select.after(root);
+
+  const options = () => [...list.children];
+  const close = (focusTrigger) => {
+    if (list.hidden) return;
+    list.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    if (focusTrigger) trigger.focus();
+  };
+  const sync = () => {
+    trigger.textContent = select.selectedOptions[0]?.textContent ?? '';
+    trigger.title = select.value;
+    // A refresh while the list is open (the projects reload on open) keeps the keyboard position.
+    const at = options().indexOf(document.activeElement);
+    list.replaceChildren(...[...select.options].map((o) => h('button', {
+      class: 'picker-option', type: 'button', role: 'option', tabindex: '-1', title: o.value,
+      'aria-selected': String(o.value === select.value),
+      onclick: () => {
+        select.value = o.value;
+        select.dispatchEvent(new Event('change'));
+        close(true);
+      },
+    }, o.textContent)));
+    if (at >= 0) options()[at]?.focus();
+  };
+  const open = () => {
+    // Lets the owner of the select refresh its options whenever the list opens.
+    select.dispatchEvent(new Event('focus'));
+    sync();
+    list.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    (options().find((o) => o.getAttribute('aria-selected') === 'true') ?? options()[0])?.focus();
+    list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  };
+  const move = (delta) => {
+    const items = options();
+    const i = items.indexOf(document.activeElement);
+    items[Math.min(Math.max(i + delta, 0), items.length - 1)]?.focus();
+  };
+
+  trigger.addEventListener('click', () => (list.hidden ? open() : close(true)));
+  trigger.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (list.hidden) open(); }
+  });
+  list.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'Home') { e.preventDefault(); options()[0]?.focus(); }
+    else if (e.key === 'End') { e.preventDefault(); options().at(-1)?.focus(); }
+    else if (e.key === 'Escape' || e.key === 'Tab') { close(e.key === 'Escape'); }
+  });
+  document.addEventListener('pointerdown', (e) => { if (!root.contains(e.target)) close(false); });
+  select.addEventListener('change', sync);
+  sync();
+  return sync;
+}
+const syncProjectPicker = enhanceSelect($('project'), 'project-label');
 
 // Picks up repositories created outside the board whenever the list is opened.
 $('project').addEventListener('focus', async () => {
@@ -2365,6 +2480,10 @@ function connect() {
       renderBoard();
       if (openChatTaskId === ev.task.id && $('task-chat-dialog').open) renderTaskChat();
       if (ev.task.knowledgeEntry && !knowledge.some((p) => p.entries.some((e) => ev.task.knowledgeEntry.endsWith(`/${e.file}`)))) loadKnowledge();
+    } else if (ev.type === 'task-deleted') {
+      state.tasks.delete(ev.taskId);
+      for (const [id, s] of state.steps) if (s.taskId === ev.taskId) state.steps.delete(id);
+      renderBoard();
     } else if (ev.type === 'activity') {
       const step = state.steps.get(ev.stepId);
       if (step) step.lastActivity = ev.text;
