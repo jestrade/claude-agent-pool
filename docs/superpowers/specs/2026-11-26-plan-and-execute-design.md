@@ -52,13 +52,14 @@ Design patterns
 
 ## Design
 
-**Task kind.** `TaskKind = 'code' | 'dashboard' | 'advisory' | 'plan'`. `prepareTask` treats `plan` as a folder task
-(it gets its own folder, like advisory). `input.repo` is the repository the plan is for and is stored as `task.project`;
-a plan created without a repository is allowed but cannot be executed.
+**Task kind.** `TaskKind = 'code' | 'dashboard' | 'advisory' | 'plan'`. A plan task runs in an isolated git worktree of
+the repository (like a `code` task), because its agents must read the code; it publishes nothing. A plan therefore
+requires a repository: `input.repo` is stored as `task.project`. Entries of the `general` project (no path) cannot be
+executed.
 
 **Deliverable `plan`** (`src/domain/deliverables/plan.ts`). Steps: `triage` (prioritizer), `spec` (analyst), `research`
-(researcher, optional), `tech_design` (architect), `dev` (the Architect writes the plan; the writing roles of advisory
-are not used), `review` (reviewer), `integration` (documenter, final document). The review step checks that each plan
+(researcher, optional), `dev` (the Architect writes the plan), `review` (reviewer), `integration` (documenter, final
+document). The review step checks that each plan
 step is concrete, ordered and checkable, and that nothing outside the repository is assumed. Final document template,
 level-2 headings in this order: `## Summary`, `## Goal`, `## Approach` (with the decisions and rejected options),
 `## Steps` (a numbered list; each step names the files it touches and how to check it), `## Risks` and

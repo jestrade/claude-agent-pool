@@ -28,6 +28,8 @@ export interface PromptInput {
   history: string;
   /** Goals and decisions of earlier approved documents of the same project (reference data, may be empty). */
   knowledge: string;
+  /** Code tasks that execute an approved plan: the text of that plan (reference data, may be empty). */
+  plan: string;
 }
 
 export interface Deliverable {

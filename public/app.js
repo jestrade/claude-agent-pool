@@ -1289,7 +1289,7 @@ function duration(ms) {
   return hours < 48 ? `${hours.toFixed(1)} h` : `${(hours / 24).toFixed(1)} d`;
 }
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const KIND_LABEL = { code: 'Code (pull request)', dashboard: 'Dashboard', advisory: 'Advisory document' };
+const KIND_LABEL = { code: 'Code (pull request)', dashboard: 'Dashboard', advisory: 'Advisory document', plan: 'Implementation plan' };
 const STATUS_ORDER = [['done', 'Completed', '--u3'], ['failed', 'Failed', '--u8'], ['active', 'Active', '--u1'], ['cancelled', 'Cancelled', '--u-other'], ['interrupted', 'Interrupted', '--u4']];
 
 /** Tasks per day: created, completed and failed side by side. */

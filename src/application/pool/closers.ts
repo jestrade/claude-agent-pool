@@ -54,5 +54,16 @@ export function createClosers({ publish, publishOverridden, publishArtifact, kno
       task.knowledgeEntry = `${saved.key}/${saved.file}`;
       step.output = `${step.output.trim()}\n\nSaved: ${file}`;
     },
+
+    // Temporary: replaced by the real plan closer in Task 2.
+    plan(task, step) {
+      const file = join(task.workdir, 'proposal.md');
+      writeFileSync(file, `${step.output.trim()}\n`);
+      task.documentPath = file;
+      // The approved document also goes to the project's knowledge base, where it can be read and built upon.
+      const saved = saveEntry(knowledgeDir, { project: task.project ?? null, taskId: task.id, markdown: step.output });
+      task.knowledgeEntry = `${saved.key}/${saved.file}`;
+      step.output = `${step.output.trim()}\n\nSaved: ${file}`;
+    },
   };
 }
