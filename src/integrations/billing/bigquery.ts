@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
 import type { BillingSource, MonthlyCost, ProjectCost } from './source.ts';
 
-/** Where the billing export lives. Both come from the environment. */
+/** Where the billing exports live. Both come from the environment. */
 export interface BigQueryConfig {
-  /** The export table as project.dataset.table. */
-  table: string;
-  /** The region of the export dataset; a query must run where the data is. */
+  /** The export tables as project.dataset.table, one per billing account. */
+  tables: string[];
+  /** The region of the export datasets; a query must run where the data is. */
   location: string;
 }
 
@@ -15,12 +15,16 @@ export type RunBq = (args: string[]) => Promise<string>;
 const TABLE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+$/;
 const NO_PROJECT = '(no project)';
 
-/** Billing is off unless BILLING_TABLE is set. A malformed table is an error: it is pasted into SQL. */
+/**
+ * Billing is off unless BILLING_TABLES (comma-separated) or, for one table, BILLING_TABLE is set.
+ * A malformed table is an error: it is pasted into SQL.
+ */
 export function billingConfigFromEnv(env: NodeJS.ProcessEnv = process.env): BigQueryConfig | null {
-  const table = env.BILLING_TABLE?.trim();
-  if (!table) return null;
-  if (!TABLE.test(table)) throw new Error('BILLING_TABLE must look like project.dataset.table');
-  return { table, location: env.BILLING_LOCATION?.trim() || 'US' };
+  const tables = [...new Set((env.BILLING_TABLES ?? env.BILLING_TABLE ?? '').split(',').map((t) => t.trim()).filter(Boolean))];
+  if (!tables.length) return null;
+  const bad = tables.find((t) => !TABLE.test(t));
+  if (bad) throw new Error(`BILLING_TABLES must be project.dataset.table, comma-separated: "${bad}" is not`);
+  return { tables, location: env.BILLING_LOCATION?.trim() || 'US' };
 }
 
 /** The `bq` CLI, signed in with `gcloud auth login`. No shell: the arguments are passed as they are. */
@@ -56,18 +60,28 @@ export class BigQuerySource implements BillingSource {
     this.run = run;
   }
 
+  /** One query per table, at the same time: BigQuery cannot join tables of different accounts in one job. */
   async costs(months: number, now: Date = new Date()): Promise<ProjectCost[]> {
-    const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1));
-    const out = await this.run([
-      'query',
-      '--nouse_legacy_sql',
-      '--format=json',
-      `--location=${this.config.location}`,
-      `--project_id=${this.config.table.split('.')[0]}`,
-      `--parameter=since:DATE:${since.toISOString().slice(0, 10)}`,
-      SQL(this.config.table),
-    ]);
-    return group(parseRows(out));
+    const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1)).toISOString().slice(0, 10);
+    const perTable = await Promise.all(this.config.tables.map((table) => this.rowsOf(table, since)));
+    return group(perTable.flat());
+  }
+
+  private async rowsOf(table: string, since: string): Promise<Row[]> {
+    try {
+      const out = await this.run([
+        'query',
+        '--nouse_legacy_sql',
+        '--format=json',
+        `--location=${this.config.location}`,
+        `--project_id=${table.split('.')[0]}`,
+        `--parameter=since:DATE:${since}`,
+        SQL(table),
+      ]);
+      return parseRows(out);
+    } catch (err) {
+      throw new Error(`${table}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 
@@ -91,7 +105,9 @@ function group(rows: Row[]): ProjectCost[] {
     let project = byKey.get(key);
     if (!project) byKey.set(key, (project = { projectId, currency: row.currency, total: 0, months: [] }));
     const cost = Number(row.cost);
-    project.months.push({ month: row.month, cost } satisfies MonthlyCost);
+    const entry = project.months.find((m) => m.month === row.month);
+    if (entry) entry.cost += cost;
+    else project.months.push({ month: row.month, cost } satisfies MonthlyCost);
     project.total += cost;
   }
   for (const project of byKey.values()) project.months.sort((a, b) => a.month.localeCompare(b.month));

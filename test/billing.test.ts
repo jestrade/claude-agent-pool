@@ -26,28 +26,41 @@ function fakeBq(stdout = ROWS) {
   return { calls, run };
 }
 
-test('billing is off until BILLING_TABLE is set', () => {
+const TABLE_B = 'other-app.firebase_billing.gcp_billing_export_v1_DDDDDD_EEEEEE_FFFFFF';
+
+test('billing is off until BILLING_TABLES (or BILLING_TABLE) is set', () => {
   assert.equal(billingConfigFromEnv({}), null);
-  assert.equal(billingConfigFromEnv({ BILLING_TABLE: '  ' }), null);
+  assert.equal(billingConfigFromEnv({ BILLING_TABLES: '  ' }), null);
+  assert.equal(billingConfigFromEnv({ BILLING_TABLE: '  ', BILLING_TABLES: ' , ' }), null);
 });
 
-test('the config reads the table and the dataset location', () => {
-  assert.deepEqual(billingConfigFromEnv({ BILLING_TABLE: TABLE }), { table: TABLE, location: 'US' });
-  assert.deepEqual(billingConfigFromEnv({ BILLING_TABLE: TABLE, BILLING_LOCATION: 'southamerica-east1' }), {
-    table: TABLE,
+test('the config reads the tables and the dataset location', () => {
+  assert.deepEqual(billingConfigFromEnv({ BILLING_TABLES: TABLE }), { tables: [TABLE], location: 'US' });
+  assert.deepEqual(billingConfigFromEnv({ BILLING_TABLES: TABLE, BILLING_LOCATION: 'southamerica-east1' }), {
+    tables: [TABLE],
     location: 'southamerica-east1',
   });
 });
 
+test('several tables are separated by commas; spaces, empty entries and repeats are ignored', () => {
+  assert.deepEqual(billingConfigFromEnv({ BILLING_TABLES: ` ${TABLE} , ${TABLE_B},, ${TABLE}` })?.tables, [TABLE, TABLE_B]);
+});
+
+test('BILLING_TABLE still works for a single table, and BILLING_TABLES wins when both are set', () => {
+  assert.deepEqual(billingConfigFromEnv({ BILLING_TABLE: TABLE })?.tables, [TABLE]);
+  assert.deepEqual(billingConfigFromEnv({ BILLING_TABLE: TABLE, BILLING_TABLES: TABLE_B })?.tables, [TABLE_B]);
+});
+
 test('a table name that is not project.dataset.table is refused before it reaches SQL', () => {
   for (const table of ['no-dots', 'a.b', 'a.b.c.d', 'p.d.t`; DROP TABLE x; --', 'p.d.t t2']) {
-    assert.throws(() => billingConfigFromEnv({ BILLING_TABLE: table }), /BILLING_TABLE/, table);
+    assert.throws(() => billingConfigFromEnv({ BILLING_TABLES: table }), /BILLING_TABLES/, table);
+    assert.throws(() => billingConfigFromEnv({ BILLING_TABLES: `${TABLE},${table}` }), /BILLING_TABLES/, table);
   }
 });
 
 test('the query runs in the dataset location, from the first day of the oldest month', async () => {
   const { calls, run } = fakeBq();
-  await new BigQuerySource({ table: TABLE, location: 'southamerica-east1' }, run).costs(6, NOW);
+  await new BigQuerySource({ tables: [TABLE], location: 'southamerica-east1' }, run).costs(6, NOW);
   assert.equal(calls.length, 1);
   const args = calls[0]!;
   assert.ok(args.includes('--location=southamerica-east1'));
@@ -59,13 +72,13 @@ test('the query runs in the dataset location, from the first day of the oldest m
 
 test('one month means the current month only', async () => {
   const { calls, run } = fakeBq();
-  await new BigQuerySource({ table: TABLE, location: 'US' }, run).costs(1, NOW);
+  await new BigQuerySource({ tables: [TABLE], location: 'US' }, run).costs(1, NOW);
   assert.ok(calls[0]!.includes('--parameter=since:DATE:2026-11-01'));
 });
 
 test('costs are grouped by project, biggest first, with numbers instead of strings', async () => {
   const { run } = fakeBq();
-  const projects = await new BigQuerySource({ table: TABLE, location: 'US' }, run).costs(6, NOW);
+  const projects = await new BigQuerySource({ tables: [TABLE], location: 'US' }, run).costs(6, NOW);
   assert.deepEqual(projects.map((p) => [p.projectId, p.total]), [
     ['other-app', 10],
     ['my-app-123456', 3.75],
@@ -86,7 +99,7 @@ test('the same project in two currencies stays as two entries', async () => {
       { project_id: 'p', month: '2026-11', currency: 'COP', cost: '4000' },
     ]),
   );
-  const projects = await new BigQuerySource({ table: TABLE, location: 'US' }, run).costs(1, NOW);
+  const projects = await new BigQuerySource({ tables: [TABLE], location: 'US' }, run).costs(1, NOW);
   assert.deepEqual(projects.map((p) => [p.projectId, p.currency, p.total]), [
     ['p', 'COP', 4000],
     ['p', 'USD', 1],
@@ -95,14 +108,55 @@ test('the same project in two currencies stays as two entries', async () => {
 
 test('an export with no rows yet gives an empty list', async () => {
   const { run } = fakeBq('');
-  assert.deepEqual(await new BigQuerySource({ table: TABLE, location: 'US' }, run).costs(6, NOW), []);
+  assert.deepEqual(await new BigQuerySource({ tables: [TABLE], location: 'US' }, run).costs(6, NOW), []);
   const none = fakeBq('[]');
-  assert.deepEqual(await new BigQuerySource({ table: TABLE, location: 'US' }, none.run).costs(6, NOW), []);
+  assert.deepEqual(await new BigQuerySource({ tables: [TABLE], location: 'US' }, none.run).costs(6, NOW), []);
 });
 
 test('output that is not the expected JSON is an error, not an empty report', async () => {
   const { run } = fakeBq('BigQuery error in query operation: Not found: Table');
-  await assert.rejects(new BigQuerySource({ table: TABLE, location: 'US' }, run).costs(6, NOW), /bq/);
+  await assert.rejects(new BigQuerySource({ tables: [TABLE], location: 'US' }, run).costs(6, NOW), /bq/);
+});
+
+test('each table gets its own query, run in that table project, and the results are merged', async () => {
+  const calls: string[][] = [];
+  const run: RunBq = async (args) => {
+    calls.push(args);
+    return args.at(-1)!.includes(TABLE_B)
+      ? JSON.stringify([
+          { project_id: 'other-app', month: '2026-11', currency: 'USD', cost: '10' },
+          { project_id: 'my-app-123456', month: '2026-11', currency: 'USD', cost: '1' },
+        ])
+      : ROWS;
+  };
+  const projects = await new BigQuerySource({ tables: [TABLE, TABLE_B], location: 'US' }, run).costs(6, NOW);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map((c) => c.find((a) => a.startsWith('--project_id='))).sort(), [
+    '--project_id=other-app',
+    '--project_id=my-app-123456',
+  ]);
+  // other-app: 10 from the first table's rows + 10 from the second; my-app-123456: 3.75 + 1 in the same month as 2.25.
+  const byId = Object.fromEntries(projects.map((p) => [p.projectId, p]));
+  assert.equal(byId['other-app']!.total, 20);
+  assert.deepEqual(byId['other-app']!.months, [{ month: '2026-11', cost: 20 }], 'the same month is one entry, not two');
+  assert.equal(byId['my-app-123456']!.total, 4.75);
+  assert.deepEqual(byId['my-app-123456']!.months, [
+    { month: '2026-10', cost: 1.5 },
+    { month: '2026-11', cost: 3.25 },
+  ]);
+  assert.deepEqual(projects.map((p) => p.projectId), ['other-app', 'my-app-123456', '(no project)']);
+});
+
+test('a table that fails makes the whole report fail, and the error names the table', async () => {
+  const run: RunBq = async (args) => {
+    if (args.at(-1)!.includes(TABLE_B)) throw new Error('bq failed: Not found: Table');
+    return ROWS;
+  };
+  await assert.rejects(new BigQuerySource({ tables: [TABLE, TABLE_B], location: 'US' }, run).costs(6, NOW), (err: Error) => {
+    assert.match(err.message, new RegExp(TABLE_B));
+    assert.match(err.message, /Not found/);
+    return true;
+  });
 });
 
 function route(source: BillingSource | null): Route {
