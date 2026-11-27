@@ -6,13 +6,15 @@ It runs on your **Claude Code** session (subscription), with no API key: each ag
 
 ## Screenshots
 
+![A task in flight: the Prioritizer, Product Analyst, Architect and Visual Designer are done, the Developer is working, and the Tester, Code Reviewer and Documenter wait for it](docs/screenshots/tasks.jpg)
+
 ![The office: every agent has a desk, and bubbles show who is working, waiting or needs your approval](docs/screenshots/office.jpg)
 
 ![The agents: each role with what it does and the skills it uses](docs/screenshots/agents.jpg)
 
 ![Projects live: your deployed apps and profile links, editable from the board](docs/screenshots/projects-live.jpg)
 
-The screenshots use a clean copy of the board with placeholder data.
+The screenshots use a clean copy of the board with placeholder data. In the task screenshot the agents are simulated (no Claude session ran), the Director chat is hidden to fit the whole flow, and the Integrator step is just off the right edge.
 
 ## Requirements
 
