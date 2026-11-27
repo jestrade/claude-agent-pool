@@ -39,7 +39,7 @@ export function createPool(opts: PoolOptions): Pool {
   const roles = loadAgentRoles(opts.root);
   const store = openStore(opts.dbFile ?? join(opts.root, 'data', 'pool.db'));
   const events = new EventEmitter();
-  const maxConcurrency = opts.maxConcurrency ?? 3;
+  const maxConcurrency = opts.maxConcurrency ?? 2;
   const maxRounds = opts.maxRounds ?? 2;
   const agent: AgentFn = opts.agent ?? runClaude;
   const publish: PublishFn = opts.publish ?? ((task, title, body) => publishBranch(task, title, body));
@@ -183,6 +183,7 @@ export function createPool(opts: PoolOptions): Pool {
   pool.scheduler = new Scheduler({
     maxConcurrency,
     maxAttempts: 2,
+    canStart: opts.canStart,
     annotate: annotateStep,
     onStepFinished: makeStepHook({ maxRounds }),
     run,

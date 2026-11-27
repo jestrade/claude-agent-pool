@@ -8,6 +8,10 @@ export interface SchedulerOptions {
   /** Attempts per step on execution failures; each retry moves one model tier up. */
   maxAttempts: number;
   run: RunFn;
+  /** Asked before each step starts; false holds the queue (not enough memory, for example) until it is asked again. */
+  canStart?: () => boolean;
+  /** How long to wait before asking again while `canStart` says no. 15 s by default. */
+  holdRetryMs?: number;
   /** Interprets a finished step's output (its verdict, for example) before it is announced. */
   annotate?: (step: Step) => void;
   /** Called when a step finishes successfully, before the steps that depend on it are unblocked. */
@@ -27,6 +31,7 @@ export class Scheduler extends EventEmitter {
   readonly steps = new Map<string, Step>();
   private readonly running = new Map<string, AbortController>();
   private readonly opts: SchedulerOptions;
+  private holdTimer: NodeJS.Timeout | null = null;
 
   constructor(opts: SchedulerOptions) {
     super();
@@ -241,6 +246,10 @@ export class Scheduler extends EventEmitter {
       });
     for (const step of queue) {
       if (this.running.size >= this.opts.maxConcurrency) break;
+      if (this.opts.canStart && !this.opts.canStart()) {
+        this.retryLater();
+        break;
+      }
       this.start(step);
     }
 
@@ -252,6 +261,15 @@ export class Scheduler extends EventEmitter {
         this.emit('task', task);
       }
     }
+  }
+
+  /** Nothing else would call tick() while the queue is held, so ask again after a while. */
+  private retryLater(): void {
+    if (this.holdTimer) return;
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = null;
+      this.tick();
+    }, this.opts.holdRetryMs ?? 15_000);
   }
 
   private start(step: Step): void {

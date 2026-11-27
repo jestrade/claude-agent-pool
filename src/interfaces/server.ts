@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createDirectorChat } from '../application/director-chat.ts';
 import { createPool } from '../application/pool/pool.ts';
 import { createAccess, loadToken } from '../infrastructure/access.ts';
+import { memoryGuardFromEnv } from '../infrastructure/memory-guard.ts';
 import { discoverRepos, projectsDirs } from '../infrastructure/projects.ts';
 import { BigQuerySource, billingConfigFromEnv } from '../integrations/billing/bigquery.ts';
 import { TranscriptUsageSource } from '../integrations/claude-usage/transcripts.ts';
@@ -43,7 +44,8 @@ const PROJECT_DIRS = projectsDirs(dirname(ROOT));
 
 const pool = createPool({
   root: ROOT,
-  maxConcurrency: Number(process.env.AGENTS_POOL_CONCURRENCY ?? 3),
+  maxConcurrency: Number(process.env.AGENTS_POOL_CONCURRENCY ?? 2),
+  canStart: memoryGuardFromEnv(),
 });
 const hub = createEventHub();
 forwardPoolEvents(pool, hub);

@@ -35,7 +35,7 @@ triage → spec → research → tech design   ┐   (code tasks)
                                                 → security ┘
 ```
 
-- **Parallelism:** steps that do not depend on each other run at once, up to a global limit (3 by default, `AGENTS_POOL_CONCURRENCY`). The board shows who is waiting for whom.
+- **Parallelism:** steps that do not depend on each other run at once, up to a global limit (2 by default, `AGENTS_POOL_CONCURRENCY`). The board shows who is waiting for whom. No new agent starts while the machine has less than 20% of its memory available (`AGENTS_POOL_MIN_FREE_PERCENT`, 0 turns it off), and the agents' test runners are capped at 2 workers (`VITEST_MAX_WORKERS` and its siblings, set in your environment to override).
 - **Optional steps:** the Prioritizer skips research, the designs, security and docs when a task does not need them.
 - **Split development:** if the Architect divides the work into 2 to 4 parts with different files, each part is done by a Developer in its own copy of the repository. They are then integrated into the task's copy; if they clash, a Developer resolves the conflicts.
 - **Cheapest model:** the Prioritizer picks the model (`haiku`, `sonnet`, `opus`) and effort per step. If a step fails or a check rejects, it is repeated one tier up. The Prioritizer receives the history of how often each model had to be escalated per role.

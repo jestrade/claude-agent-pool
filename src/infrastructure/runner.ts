@@ -71,6 +71,22 @@ export function sandboxSettings(cwd: string, env: NodeJS.ProcessEnv = process.en
   });
 }
 
+/**
+ * Caps for the test runners an agent starts. Vitest opens one worker per CPU
+ * by default, and several agents at once multiplied that into dozens of Node
+ * processes. A value already in the environment wins.
+ */
+export const AGENT_RESOURCE_LIMITS: Record<string, string> = {
+  VITEST_MAX_WORKERS: '2',
+  VITEST_MAX_THREADS: '2',
+  VITEST_MAX_FORKS: '2',
+};
+
+/** The environment of an agent's process: the limits, then the pool's own, then what the caller adds. */
+export function agentEnv(extra: Record<string, string> = {}, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return { ...AGENT_RESOURCE_LIMITS, ...base, ...extra };
+}
+
 function oneLine(text: string, max = 140): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
@@ -120,7 +136,7 @@ export function runClaude(opts: RunClaudeOptions): Promise<StepResult> {
   if (allowed.length) args.push('--allowedTools', allowed.join(','));
 
   return new Promise((resolve) => {
-    const child = spawn(opts.bin ?? 'claude', args, { cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...opts.env } });
+    const child = spawn(opts.bin ?? 'claude', args, { cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'], env: agentEnv(opts.env) });
     let stderr = '';
     let result: StepResult | null = null;
     const onAbort = () => child.kill('SIGTERM');

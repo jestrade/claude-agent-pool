@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createPool } from '../application/pool/pool.ts';
 import type { Step } from '../domain/types.ts';
+import { memoryGuardFromEnv } from '../infrastructure/memory-guard.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -12,7 +13,7 @@ const USAGE = `Usage: npm run task -- --repo <folder> [options] "task descriptio
 
 Options:
   --repo <folder>       Local repository the agents work on (required)
-  --concurrency <n>     Maximum agents working at once (default 3)
+  --concurrency <n>     Maximum agents working at once (default 2)
   --approve <steps>     Steps that wait for your approval, comma-separated (e.g. spec)
   --rounds <n>          Maximum rework rounds when the checks reject (default 2)
   --in-place            Work directly in the folder, without an isolated git copy`;
@@ -36,7 +37,7 @@ async function main(): Promise<void> {
     allowPositionals: true,
     options: {
       repo: { type: 'string' },
-      concurrency: { type: 'string', default: '3' },
+      concurrency: { type: 'string', default: '2' },
       approve: { type: 'string', default: '' },
       rounds: { type: 'string', default: '2' },
       'in-place': { type: 'boolean', default: false },
@@ -53,6 +54,7 @@ async function main(): Promise<void> {
   const pool = createPool({
     root: ROOT,
     maxConcurrency: Number(values.concurrency),
+    canStart: memoryGuardFromEnv(),
     maxRounds: Number(values.rounds),
   });
   const { scheduler } = pool;

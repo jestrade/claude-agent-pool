@@ -15,6 +15,8 @@ export interface PoolOptions {
   root: string;
   maxConcurrency?: number;
   maxRounds?: number;
+  /** Asked before each agent starts; false holds the queue (see the memory guard). Always true by default. */
+  canStart?: () => boolean;
   dbFile?: string;
   /** Replaces everything a step does (for flow tests). */
   run?: RunFn;
