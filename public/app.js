@@ -653,7 +653,11 @@ function openProfile(roleName) {
     h('label', { for: 'profile-desc' }, 'Role description'), description,
     h('div', { class: 'avatar-label' },
       h('span', {}, 'Character'),
-      h('span', { class: 'hint' }, 'Art from pixel-agents · generate more with scripts/build-pixel-assets.mjs')),
+      h('span', { class: 'hint' }, 'Characters from ',
+        h('a', { href: 'https://github.com/pixel-agents-hq/pixel-agents', target: '_blank', rel: 'noopener noreferrer' }, 'pixel-agents'),
+        ' (MIT), based on ',
+        h('a', { href: 'https://jik-a-4.itch.io/metrocity-free-topdown-character-pack', target: '_blank', rel: 'noopener noreferrer' }, 'Metro City'),
+        ' by JIK-A-4')),
     grid,
     h('div', { class: 'approval-buttons' }, h('button', { type: 'submit' }, 'Save')));
   $('profile-body').replaceChildren(form);

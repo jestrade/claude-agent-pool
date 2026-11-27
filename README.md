@@ -328,6 +328,15 @@ Agents read only the user-level and local settings (`--setting-sources local`), 
 When an advisory or plan task is approved, its final document is also saved in `data/knowledge/<project>/`, organized by the project that was selected when the task was created (documents of tasks without a project go to "General"). The **Knowledge** section of the board lists them per project with the goals that were set and the decisions taken; opening one shows the full document.
 
 The final document has a fixed shape: Summary, Goals, Analysis, Proposal, Decisions and Open questions. Each decision records what was decided, why, the alternatives considered, the evidence and when to revisit it, so you can see why it was taken. The next advisory task of the same project receives the goals and decisions of the earlier documents (not their full text) as reference data, so the team builds on what was approved instead of starting over. Only documents you approved enter the base, and agents never read the folder themselves: it is outside their sandbox.
+
+## Credits
+
+- **Characters (agent avatars), floors, walls and furniture**: [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents) by Pablo De Lucca, MIT license ([`public/office/LICENSE-pixel-agents.txt`](public/office/LICENSE-pixel-agents.txt)). The character sheets in `public/office/characters/` are generated from it with `scripts/build-pixel-assets.mjs`.
+- **Character art**: pixel-agents' characters are based on [Metro City – Free Topdown Character Pack](https://jik-a-4.itch.io/metrocity-free-topdown-character-pack) by JIK-A-4.
+- **Leia, the office dog**: original art, drawn in `public/office-dog.js`.
+
+See [`public/office/NOTICE.md`](public/office/NOTICE.md) for how the assets are built.
+
 ## License
 
-[MIT](LICENSE). The pixel art in `public/office/` keeps its own license (see `public/office/NOTICE.md`).
+[MIT](LICENSE). The pixel art in `public/office/` keeps its own license (see [Credits](#credits)).
