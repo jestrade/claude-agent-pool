@@ -1677,7 +1677,8 @@ function renderProjectsLive() {
   if (linksView.draft) return root.replaceChildren(renderLinksEditor());
   const { saved } = linksView;
   const empty = saved.projects.length + saved.profiles.length === 0;
-  root.replaceChildren(
+  // h() skips false, so the conditional pieces go inside it: replaceChildren would print "false".
+  root.replaceChildren(h('div', {},
     h('div', { class: 'pl-toolbar' },
       h('button', { class: 'ghost small-btn', type: 'button', onclick: startEditingLinks }, 'Edit links')),
     linksView.error && h('div', { class: 'form-error', role: 'alert' }, linksView.error),
@@ -1685,7 +1686,7 @@ function renderProjectsLive() {
     ...LINK_SECTIONS.filter((s) => saved[s.key].length).flatMap((s) => [
       h('h3', { class: 'pl-heading' }, s.heading),
       h('div', { class: s.boxClass }, ...saved[s.key].map((link) => externalLink(s.cardClass, link))),
-    ]));
+    ])));
 }
 loadLinks();
 

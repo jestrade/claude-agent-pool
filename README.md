@@ -4,6 +4,16 @@ A team of Claude agents that takes a task, prioritizes it, writes the spec, desi
 
 It runs on your **Claude Code** session (subscription), with no API key: each agent is a `claude -p` process.
 
+## Screenshots
+
+![The office: every agent has a desk, and bubbles show who is working, waiting or needs your approval](docs/screenshots/office.jpg)
+
+![The agents: each role with what it does and the skills it uses](docs/screenshots/agents.jpg)
+
+![Projects live: your deployed apps and profile links, editable from the board](docs/screenshots/projects-live.jpg)
+
+The screenshots use a clean copy of the board with placeholder data.
+
 ## Requirements
 
 - Node 22.18 or later
