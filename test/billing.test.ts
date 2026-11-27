@@ -13,7 +13,7 @@ const NOW = new Date('2026-11-25T12:00:00Z');
 const ROWS = JSON.stringify([
   { project_id: 'my-app-123456', month: '2026-10', currency: 'USD', cost: '1.5' },
   { project_id: 'my-app-123456', month: '2026-11', currency: 'USD', cost: '2.25' },
-  { project_id: 'other-app', month: '2026-11', currency: 'USD', cost: '10' },
+  { project_id: 'a-other-app', month: '2026-11', currency: 'USD', cost: '10' },
   { project_id: null, month: '2026-11', currency: 'USD', cost: '0.5' },
 ]);
 
@@ -26,7 +26,7 @@ function fakeBq(stdout = ROWS) {
   return { calls, run };
 }
 
-const TABLE_B = 'other-app.firebase_billing.gcp_billing_export_v1_DDDDDD_EEEEEE_FFFFFF';
+const TABLE_B = 'a-other-app.firebase_billing.gcp_billing_export_v1_DDDDDD_EEEEEE_FFFFFF';
 
 test('billing is off until BILLING_TABLES (or BILLING_TABLE) is set', () => {
   assert.equal(billingConfigFromEnv({}), null);
@@ -80,7 +80,7 @@ test('costs are grouped by project, biggest first, with numbers instead of strin
   const { run } = fakeBq();
   const projects = await new BigQuerySource({ tables: [TABLE], location: 'US' }, run).costs(6, NOW);
   assert.deepEqual(projects.map((p) => [p.projectId, p.total]), [
-    ['other-app', 10],
+    ['a-other-app', 10],
     ['my-app-123456', 3.75],
     ['(no project)', 0.5],
   ]);
@@ -124,7 +124,7 @@ test('each table gets its own query, run in that table project, and the results 
     calls.push(args);
     return args.at(-1)!.includes(TABLE_B)
       ? JSON.stringify([
-          { project_id: 'other-app', month: '2026-11', currency: 'USD', cost: '10' },
+          { project_id: 'a-other-app', month: '2026-11', currency: 'USD', cost: '10' },
           { project_id: 'my-app-123456', month: '2026-11', currency: 'USD', cost: '1' },
         ])
       : ROWS;
@@ -132,19 +132,19 @@ test('each table gets its own query, run in that table project, and the results 
   const projects = await new BigQuerySource({ tables: [TABLE, TABLE_B], location: 'US' }, run).costs(6, NOW);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls.map((c) => c.find((a) => a.startsWith('--project_id='))).sort(), [
-    '--project_id=other-app',
+    '--project_id=a-other-app',
     '--project_id=my-app-123456',
   ]);
-  // other-app: 10 from the first table's rows + 10 from the second; my-app-123456: 3.75 + 1 in the same month as 2.25.
+  // a-other-app: 10 from the first table's rows + 10 from the second; my-app-123456: 3.75 + 1 in the same month as 2.25.
   const byId = Object.fromEntries(projects.map((p) => [p.projectId, p]));
-  assert.equal(byId['other-app']!.total, 20);
-  assert.deepEqual(byId['other-app']!.months, [{ month: '2026-11', cost: 20 }], 'the same month is one entry, not two');
+  assert.equal(byId['a-other-app']!.total, 20);
+  assert.deepEqual(byId['a-other-app']!.months, [{ month: '2026-11', cost: 20 }], 'the same month is one entry, not two');
   assert.equal(byId['my-app-123456']!.total, 4.75);
   assert.deepEqual(byId['my-app-123456']!.months, [
     { month: '2026-10', cost: 1.5 },
     { month: '2026-11', cost: 3.25 },
   ]);
-  assert.deepEqual(projects.map((p) => p.projectId), ['other-app', 'my-app-123456', '(no project)']);
+  assert.deepEqual(projects.map((p) => p.projectId), ['a-other-app', 'my-app-123456', '(no project)']);
 });
 
 test('a table that fails makes the whole report fail, and the error names the table', async () => {

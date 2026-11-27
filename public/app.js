@@ -1574,12 +1574,8 @@ function fillTelemetryDays(days) {
 // ── Projects live ───────────────────────────────────────────────────────────
 
 const LIVE_PROJECTS = [
-  ['Home Dashboard', 'https://example.com/'],
-  ['Lab Results', 'https://example.com/'],
-  ['AI Interviewer', 'https://example.com/'],
-  ['Another App', 'https://example.com/'],
-  ['Example App', 'https://example.com/'],
-  ['Demo Apps', 'https://example.com/'],
+  ['Example app', 'https://example.com/'],
+  ['Another app', 'https://example.org/'],
 ];
 
 const PROFILE_LINKS = [

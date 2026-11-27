@@ -26,6 +26,14 @@ npm run task -- --repo /path/to/repo "task description"
 
 Terminal options: `--concurrency <n>`, `--approve spec`, `--rounds <n>`, `--in-place`.
 
+## The board
+
+- **Board and History:** the Board tab lists current tasks and the History tab the archived ones, ten per page. **Archive** moves a finished task to the history (or **Archive N finished** moves them all); an archived task can be restored, or deleted for good after a second click.
+- **Failed tasks:** **Reprocess** runs the task again, routed from the failure comments. You can also talk to the Director about a failed task and let it rewrite the specification before the retry.
+- **Tabs:** besides the tasks and the Knowledge base, the board has **Billing**, **Claude usage** and **Telemetry** (tasks, failure reasons, model escalations, agent occupancy and approved documents for a period), plus a **Projects live** tab (see below).
+- **Phones:** the layout works at phone width; the Office tab is hidden there and the chat can be collapsed.
+- **Projects live:** a static list of links to deployed apps and profile pages. It ships with placeholders: edit `LIVE_PROJECTS` and `PROFILE_LINKS` in `public/app.js` to show yours.
+
 ## How it works
 
 ```
@@ -284,6 +292,15 @@ npm test
 npm run typecheck
 ```
 
+Some tests start a local server or write under `/Users/Shared`; in a restricted sandbox they can fail with `EPERM` for that reason only.
+
+## Privacy and what stays local
+
+- Everything runs on your machine. The database, the access token, the saved WhatsApp and Gmail settings, the knowledge base and the built skills live in `data/`, which is not versioned.
+- Secrets (`CLICKUP_TOKEN`, `WHATSAPP_ACCESS_TOKEN`, `GMAIL_APP_PASSWORD`, `AGENTS_POOL_TOKEN`) are read from the environment and never written to the repository, logs or the board.
+
+## Internals
+
 ### Publishing artifacts
 
 Claude Code only offers the `Artifact` tool to sessions whose entry point is the Claude desktop app. The pool starts the one publication session with `CLAUDE_CODE_ENTRYPOINT=claude-desktop` so that it works from any terminal; the other agents are unaffected. This relies on an internal detail of Claude Code and may change.
@@ -299,3 +316,6 @@ Agents read only the user-level and local settings (`--setting-sources local`), 
 When an advisory or plan task is approved, its final document is also saved in `data/knowledge/<project>/`, organized by the project that was selected when the task was created (documents of tasks without a project go to "General"). The **Knowledge** section of the board lists them per project with the goals that were set and the decisions taken; opening one shows the full document.
 
 The final document has a fixed shape: Summary, Goals, Analysis, Proposal, Decisions and Open questions. Each decision records what was decided, why, the alternatives considered, the evidence and when to revisit it, so you can see why it was taken. The next advisory task of the same project receives the goals and decisions of the earlier documents (not their full text) as reference data, so the team builds on what was approved instead of starting over. Only documents you approved enter the base, and agents never read the folder themselves: it is outside their sandbox.
+## License
+
+[MIT](LICENSE). The pixel art in `public/office/` keeps its own license (see `public/office/NOTICE.md`).

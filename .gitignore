@@ -1,3 +1,5 @@
 node_modules/
 data/
 dashboard-data/
+request-log.txt
+.DS_Store
