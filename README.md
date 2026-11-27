@@ -143,6 +143,12 @@ The board shows a pixel-art office where every agent has a desk. It has two room
 | Free time                    | Free: makes coffee, waters the plants, watches TV or reads on the sofa, reads at the bookshelf, chats with a colleague, or rests at the desk; it walks only between activities |
 | Director with **♪** or **?** | Speaking or listening to you                                                                                                                                                   |
 
+### Meet Leia 🐶
+
+Yes, we also have a lovely dog. Leia is the only member of the team with no role, no skills and no pull requests, and she has never once been blocked on a code review. She is in charge of morale, naps and testing whether the floor is still there. She has not been asked to approve anything. Nobody is sure she would.
+
+![Leia, the office dog, lying down in the Projects room while the Process Designer, PMO Strategist and Portfolio Analyst walk around](docs/screenshots/leia.png)
+
 **Leia**, the Projects office's dog, walks around on its own, sits and naps (a "z" appears while it sleeps). Free people sometimes walk over to pet it: it stays still, and a heart shows while they do. Its art is original, drawn from the text grids in `public/office-dog.js`.
 
 Hover a character to see what it is doing; click it to change its name, description and character. The art comes from [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents) (MIT), based on Metro City by JIK-A-4; characters are generated with `scripts/build-pixel-assets.mjs` (see `public/office/NOTICE.md`).

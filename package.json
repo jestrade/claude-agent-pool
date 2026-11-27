@@ -10,9 +10,11 @@
     "remote": "node scripts/remote.mjs",
     "task": "node --disable-warning=ExperimentalWarning src/interfaces/cli.ts",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:browser": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "^22.20.5",
     "esbuild": "^0.25.12",
     "pngjs": "^7.0.0",
