@@ -32,7 +32,7 @@ Terminal options: `--concurrency <n>`, `--approve spec`, `--rounds <n>`, `--in-p
 - **Failed tasks:** **Reprocess** runs the task again, routed from the failure comments. You can also talk to the Director about a failed task and let it rewrite the specification before the retry.
 - **Tabs:** besides the tasks and the Knowledge base, the board has **Billing**, **Claude usage** and **Telemetry** (tasks, failure reasons, model escalations, agent occupancy and approved documents for a period), plus a **Projects live** tab (see below).
 - **Phones:** the layout works at phone width; the Office tab is hidden there and the chat can be collapsed.
-- **Projects live:** a static list of links to deployed apps and profile pages. It ships with placeholders: edit `LIVE_PROJECTS` and `PROFILE_LINKS` in `public/app.js` to show yours.
+- **Projects live:** links to your deployed apps and to your profiles (GitHub, LinkedIn or any other site). Press **Edit links** to add, change or remove them, then **Save**. Only `http://` and `https://` addresses are accepted, up to 50 links per section. The links are saved in `data/links.json` (not versioned), so they are yours and never part of the code; the tab starts empty until you add some.
 
 ## How it works
 
@@ -270,7 +270,7 @@ Dependencies point inwards: `interfaces` → `application` → `domain`; `infras
 | `src/domain/`                                        | Pure task logic: types, models, roles, the scheduler (dependencies, queue, concurrency, escalation, cancel, resume), the pipeline (Prioritizer decision, parts, rework) and `deliverables/` (one file per kind of task: steps and prompts) |
 | `src/application/pool/`                              | The pool: `pool.ts` wires everything; `task-factory`, `closers` (what approving the last step does per kind), `artifact-publisher`, `part-integration` and `profiles` |
 | `src/application/`                                   | `director.ts` (the conversational Director) and `director-chat.ts` (its message queue and actions) |
-| `src/infrastructure/`                                | Outside world: `db`, `runner` (starts Claude Code), `workspace` (isolated git copies, push, PR), `skills`, `sources`, `knowledge`, `projects` (finds repositories, creates projects), `access` (token) |
+| `src/infrastructure/`                                | Outside world: `db`, `runner` (starts Claude Code), `workspace` (isolated git copies, push, PR), `skills`, `sources`, `knowledge`, `projects` (finds repositories, creates projects), `links` (the Projects live links), `access` (token) |
 | `src/integrations/`                                  | ClickUp; `notifications.ts` (when to tell the user) and `channel.ts` (the `NotificationChannel` each way of telling implements); the channels: macOS (`notify.ts`), `whatsapp/` (settings, Meta client, messages) and `gmail/` (settings, SMTP client, messages) |
 | `src/interfaces/`                                    | Entry points: `server.ts` (configuration and wiring), `cli.ts`, and `http/` (route table, live events, one file per resource in `routes/`) |
 | `public/office-rooms.js`                             | The office rooms: maps, desks, furniture, places for free time                                |
@@ -296,7 +296,7 @@ Some tests start a local server or write under `/Users/Shared`; in a restricted 
 
 ## Privacy and what stays local
 
-- Everything runs on your machine. The database, the access token, the saved WhatsApp and Gmail settings, the knowledge base and the built skills live in `data/`, which is not versioned.
+- Everything runs on your machine. The database, the access token, the saved WhatsApp and Gmail settings, your Projects live links, the knowledge base and the built skills live in `data/`, which is not versioned.
 - Secrets (`CLICKUP_TOKEN`, `WHATSAPP_ACCESS_TOKEN`, `GMAIL_APP_PASSWORD`, `AGENTS_POOL_TOKEN`) are read from the environment and never written to the repository, logs or the board.
 
 ## Internals

@@ -268,6 +268,9 @@ function renderNode(step) {
       step.costUsd ? h('span', { class: 'chip' }, money(step.costUsd)) : null));
 }
 
+/** Ids of the tasks the user collapsed; kept here so live re-renders do not reopen them. */
+const collapsedTasks = new Set();
+
 function renderTask(task) {
   const steps = [...state.steps.values()].filter((s) => s.taskId === task.id);
   const byKey = new Map(steps.map((s) => [s.key, s]));
@@ -286,10 +289,15 @@ function renderTask(task) {
   if (task.branch) meta.push(`branch ${task.branch}`);
   if (task.kind && task.kind !== 'code' && task.sources?.length) meta.push(`files: ${task.sources.join(', ')}`);
   if (task.documentPath) meta.push(`document ${task.documentPath}`);
-  return h('article', { class: 'task', id: `task-${task.id}` },
+  const collapsed = collapsedTasks.has(task.id);
+  return h('article', { class: collapsed ? 'task collapsed' : 'task', id: `task-${task.id}` },
     h('div', { class: 'task-head' },
       h('div', {},
-        h('div', { class: 'task-title' }, task.title),
+        h('button', {
+          class: 'task-title', type: 'button', 'aria-expanded': String(!collapsed),
+          title: collapsed ? 'Expand the task' : 'Collapse the task',
+          onclick: () => { collapsedTasks.has(task.id) ? collapsedTasks.delete(task.id) : collapsedTasks.add(task.id); renderTasks(); },
+        }, h('span', { class: 'task-chevron', 'aria-hidden': 'true' }, collapsed ? '▸' : '▾'), task.title),
         h('div', { class: 'task-meta' }, meta.join(' · '))),
       h('div', { class: 'task-actions' },
         task.prUrl ? h('a', { class: 'chip', href: task.prUrl, target: '_blank', rel: 'noopener' }, 'Pull request') : null,
@@ -1573,28 +1581,113 @@ function fillTelemetryDays(days) {
 
 // ── Projects live ───────────────────────────────────────────────────────────
 
-const LIVE_PROJECTS = [
-  ['Example app', 'https://example.com/'],
-  ['Another app', 'https://example.org/'],
+// The links live in data/links.json on the server, not in the code: the board
+// loads them, and "Edit links" saves the whole list back.
+
+const LINK_SECTIONS = [
+  { key: 'projects', heading: 'Projects live', cardClass: 'pl-card', boxClass: 'pl-grid', empty: 'No projects yet.', namePlaceholder: 'My app', urlPlaceholder: 'https://my-app.web.app/' },
+  { key: 'profiles', heading: 'Find me online', cardClass: 'pl-profile', boxClass: 'pl-profiles', empty: 'No profiles yet.', namePlaceholder: 'GitHub', urlPlaceholder: 'https://github.com/your-username' },
 ];
 
-const PROFILE_LINKS = [
-  ['GitHub', 'https://github.com/your-username'],
-  ['LinkedIn', 'https://www.linkedin.com/in/your-name/'],
-];
+/** The links as saved, the copy being edited (null when not editing), and the last error. */
+const linksView = { saved: { projects: [], profiles: [] }, draft: null, error: '', saving: false };
 
-const externalLink = (cls, [name, url]) =>
+const externalLink = (cls, { name, url }) =>
   h('a', { class: cls, href: url, target: '_blank', rel: 'noopener noreferrer' },
-    h('span', { class: 'pl-name' }, name), h('span', { class: 'pl-url' }, url.replace(/^https:\/\//, '')));
+    h('span', { class: 'pl-name' }, name), h('span', { class: 'pl-url' }, url.replace(/^https?:\/\//, '')));
+
+async function loadLinks() {
+  try {
+    const res = await fetch('/api/links');
+    if (!res.ok) throw new Error(`Error ${res.status}`);
+    linksView.saved = await res.json();
+    linksView.error = '';
+  } catch (err) {
+    linksView.error = `Could not load the links: ${err.message}`;
+  }
+  renderProjectsLive();
+}
+
+function startEditingLinks() {
+  linksView.draft = JSON.parse(JSON.stringify(linksView.saved));
+  linksView.error = '';
+  renderProjectsLive();
+}
+
+function stopEditingLinks() {
+  linksView.draft = null;
+  linksView.error = '';
+  renderProjectsLive();
+}
+
+async function saveLinks() {
+  linksView.saving = true;
+  linksView.error = '';
+  renderProjectsLive();
+  try {
+    linksView.saved = await post('/api/links', linksView.draft);
+    linksView.draft = null;
+  } catch (err) {
+    linksView.error = err.message;
+  }
+  linksView.saving = false;
+  renderProjectsLive();
+}
+
+/** One row of the editor: name, address and a button to remove it. */
+function linkRow(section, list, index) {
+  const link = list[index];
+  const field = (prop, label, placeholder, type, max) => h('input', {
+    type, value: link[prop], placeholder, maxlength: max, autocomplete: 'off', spellcheck: false,
+    'aria-label': `${label} of ${section.heading} ${index + 1}`,
+    oninput: (e) => { link[prop] = e.target.value; },
+  });
+  return h('div', { class: 'pl-row' },
+    field('name', 'Name', section.namePlaceholder, 'text', 60),
+    field('url', 'Address', section.urlPlaceholder, 'url', 500),
+    h('button', {
+      class: 'ghost small-btn', type: 'button', title: 'Remove this link',
+      'aria-label': `Remove ${link.name || `link ${index + 1}`}`,
+      onclick: () => { list.splice(index, 1); renderProjectsLive(); },
+    }, 'Remove'));
+}
+
+function renderLinksEditor() {
+  const draft = linksView.draft;
+  return h('form', {
+    class: 'pl-editor',
+    onsubmit: (e) => { e.preventDefault(); saveLinks(); },
+  },
+    ...LINK_SECTIONS.map((section) => h('section', {},
+      h('h3', { class: 'pl-heading' }, section.heading),
+      ...draft[section.key].map((_, i) => linkRow(section, draft[section.key], i)),
+      draft[section.key].length === 0 && h('p', { class: 'pl-empty' }, section.empty),
+      h('button', {
+        class: 'ghost small-btn', type: 'button',
+        onclick: () => { draft[section.key].push({ name: '', url: '' }); renderProjectsLive(); },
+      }, 'Add link'))),
+    linksView.error && h('div', { class: 'form-error', role: 'alert' }, linksView.error),
+    h('div', { class: 'approval-buttons' },
+      h('button', { type: 'submit', disabled: linksView.saving }, linksView.saving ? 'Saving…' : 'Save'),
+      h('button', { class: 'ghost', type: 'button', disabled: linksView.saving, onclick: stopEditingLinks }, 'Cancel')));
+}
 
 function renderProjectsLive() {
-  $('projects-live').replaceChildren(
-    h('h3', { class: 'pl-heading' }, 'Projects live'),
-    h('div', { class: 'pl-grid' }, ...LIVE_PROJECTS.map((p) => externalLink('pl-card', p))),
-    h('h3', { class: 'pl-heading' }, 'Find me online'),
-    h('div', { class: 'pl-profiles' }, ...PROFILE_LINKS.map((p) => externalLink('pl-profile', p))));
+  const root = $('projects-live');
+  if (linksView.draft) return root.replaceChildren(renderLinksEditor());
+  const { saved } = linksView;
+  const empty = saved.projects.length + saved.profiles.length === 0;
+  root.replaceChildren(
+    h('div', { class: 'pl-toolbar' },
+      h('button', { class: 'ghost small-btn', type: 'button', onclick: startEditingLinks }, 'Edit links')),
+    linksView.error && h('div', { class: 'form-error', role: 'alert' }, linksView.error),
+    empty && !linksView.error && h('p', { class: 'pl-empty' }, 'No links yet. Use Edit links to add your apps and profiles.'),
+    ...LINK_SECTIONS.filter((s) => saved[s.key].length).flatMap((s) => [
+      h('h3', { class: 'pl-heading' }, s.heading),
+      h('div', { class: s.boxClass }, ...saved[s.key].map((link) => externalLink(s.cardClass, link))),
+    ]));
 }
-renderProjectsLive();
+loadLinks();
 
 // ── Board tabs ──────────────────────────────────────────────────────────────
 

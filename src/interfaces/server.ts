@@ -12,6 +12,7 @@ import { ClickUpSync, clickUpConfigFromEnv } from '../integrations/clickup.ts';
 import { watchNotifications } from '../integrations/notifications.ts';
 import { gmailChannel } from '../integrations/gmail/channel.ts';
 import { GmailSettings } from '../integrations/gmail/settings.ts';
+import { LinksStore } from '../infrastructure/links.ts';
 import { macosChannel } from '../integrations/notify.ts';
 import { whatsappChannel } from '../integrations/whatsapp/channel.ts';
 import { WhatsAppSettings } from '../integrations/whatsapp/settings.ts';
@@ -29,6 +30,7 @@ import { staticRoutes } from './http/routes/static.ts';
 import { taskChatRoutes } from './http/routes/task-chat.ts';
 import { taskRoutes } from './http/routes/tasks.ts';
 import { gmailRoutes } from './http/routes/gmail.ts';
+import { linksRoutes } from './http/routes/links.ts';
 import { whatsappRoutes } from './http/routes/whatsapp.ts';
 
 // ── Configuration ───────────────────────────────────────────────────────────
@@ -69,6 +71,7 @@ const ctx: AppContext = {
   chat: createDirectorChat(pool, (event) => hub.broadcast(event)),
   whatsapp,
   gmail,
+  links: new LinksStore(join(ROOT, 'data', 'links.json')),
   clickUp,
   billing: billingConfig ? new BigQuerySource(billingConfig) : null,
   claudeUsage: new TranscriptUsageSource(),
@@ -87,6 +90,7 @@ const routes = [
   ...projectRoutes(ctx),
   ...whatsappRoutes(ctx),
   ...gmailRoutes(ctx),
+  ...linksRoutes(ctx),
   ...billingRoutes(ctx),
   ...claudeUsageRoutes(ctx),
   ...telemetryRoutes(ctx),
