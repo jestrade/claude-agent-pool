@@ -14,7 +14,9 @@ It runs on your **Claude Code** session (subscription), with no API key: each ag
 
 ![Projects live: your deployed apps and profile links, editable from the board](docs/screenshots/projects-live.jpg)
 
-The screenshots use a clean copy of the board with placeholder data. In the task screenshot the agents are simulated (no Claude session ran), the Director chat is hidden to fit the whole flow, and the Integrator step is just off the right edge.
+![Telemetry for the last 30 days: task totals and cost, plain-language insights, tasks per day, tasks by status, the most common failure reasons, and when the agents are busy](docs/screenshots/telemetry.jpg)
+
+The screenshots use a clean copy of the board with placeholder data. In the task screenshot the agents are simulated (no Claude session ran), the Director chat is hidden to fit the whole flow, and the Integrator step is just off the right edge. The telemetry screenshot shows a made-up month of tasks (`e2e/telemetry.pw.ts`), folded into the report by the board's own telemetry code.
 
 ## Requirements
 
